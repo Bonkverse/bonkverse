@@ -38,7 +38,7 @@ from players.services import (
 )
 
 from players.models import BonkPlayer
-from . import bonk_tokens, devices, groups, known_accounts, used_here
+from . import bonk_tokens, devices, discord_link, groups, known_accounts, used_here
 from .events import log_event
 from .models import BonkUser
 from .models import BonkAccountLink
@@ -325,6 +325,7 @@ def link_by_room_code(
     )
     if not created:
         BonkAccountLink.objects.filter(pk=link.pk).update(**proof)
+    discord_link.end_imported_link(user)
     return link
 
 
@@ -499,6 +500,7 @@ def link_bonk_player(
     bonk_tokens.store_login(link, result, remember=remember)
     record_worn_skin(result.bonk_id, result.skin_code, WornSkinSource.LOGIN)
     forget_user_skin(user)
+    discord_link.end_imported_link(user)
     return link
 
 

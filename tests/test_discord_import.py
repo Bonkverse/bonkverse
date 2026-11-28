@@ -173,7 +173,12 @@ def test_the_command(monkeypatch):
         def __init__(self, url):
             assert url == "postgres://bonx"
 
+        def read_only(self):
+            self.read_only_set = True
+            return self
+
         def links(self):
+            assert self.read_only_set
             return [_row(ALICE, "AliceMain", main=True)]
 
         def close(self):
@@ -190,3 +195,84 @@ def test_the_command(monkeypatch):
     assert "dry run" in out.getvalue()
     assert "AliceMain" not in out.getvalue()  # counts only
     assert not DiscordLink.objects.exists()
+
+
+# ── Review of 8f32df4 ───────────────────────────────────────────────────
+
+
+def test_the_owner_proving_an_imported_account_ends_its_imported_link():
+    """A friend-request link doesn't outlive the owner's own proof."""
+    from accounts.sign_in import link_by_room_code
+
+    import_links([_row(ALICE, "Claimed")])
+    claimed = BonkUser.objects.get(username="Claimed")
+    player = BonkPlayer.objects.create(username="Claimed", bonk_id=None)
+
+    link_by_room_code(claimed, player=player, level=10)
+
+    assert not DiscordLink.objects.exists()
+
+
+def test_a_connect_link_survives_the_owners_proof():
+    from accounts.discord_link import end_imported_link
+
+    mine = _site_account("Mine", 20)
+    DiscordLink.objects.create(discord_user_id=ALICE, account=mine)  # source=connect
+
+    end_imported_link(mine)
+
+    assert DiscordLink.objects.exists()
+
+
+def test_existing_accounts_are_only_read():
+    """site_account_for isn't called for an account that already exists."""
+    from accounts import discord_import
+
+    _site_account("Existing", 21, proven="password_proven_at")
+    called = []
+    real = discord_import.site_account_for
+    discord_import.site_account_for = lambda u: called.append(u) or real(u)
+    try:
+        import_links([_row(ALICE, "Existing")])
+    finally:
+        discord_import.site_account_for = real
+
+    assert called == []
+
+
+def test_an_unproven_multi_member_group_gives_up_only_the_listed_account():
+    old_main = UserFactory(username="OldMain")
+    listed = UserFactory(username="Listed")
+    stays = UserFactory(username="Stays")
+    groups.join(old_main, listed)
+    old_main.refresh_from_db()
+    groups.join(old_main, stays)
+
+    import_links([_row(ALICE, "NewMain", main=True), _row(ALICE, "Listed")])
+
+    new_main = BonkUser.objects.get(username="NewMain")
+    for user in (old_main, listed, stays):
+        user.refresh_from_db()
+    assert groups.same_group(new_main, listed)
+    assert groups.same_group(old_main, stays)
+    assert DiscordLink.objects.get().account == new_main
+
+
+def test_connect_resolves_the_persons_conflicts(client, settings):
+    from accounts.discord_link import connect
+    from accounts.models import DiscordConnectCode
+
+    owner = _site_account("OwnersAccount", 22, proven="password_proven_at")
+    import_links([_row(ALICE, "OwnersAccount")])
+    code = "ABCD2345"
+    from accounts.discord_link import _hash
+
+    DiscordConnectCode.objects.create(
+        account=owner,
+        code_hash=_hash(code),
+        expires_at=timezone.now() + __import__("datetime").timedelta(minutes=5),
+    )
+
+    connect(ALICE, code)
+
+    assert DiscordImportConflict.objects.get().resolved_at is not None

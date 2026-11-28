@@ -23,7 +23,14 @@ site. Those need `/connect` from Settings. For each Discord user:
 
 Safe to run again: linked Discord users are skipped and conflicts aren't
 recorded twice. `dry_run` does everything inside a transaction and rolls it
-back, so its counts are exactly what a real run would do.
+back, so its counts are what a real run would do on a quiet site. A real run
+takes one transaction per Discord user, so locks stay short and one failure
+doesn't undo the rest. Someone proving an account in the same moment is
+covered afterwards: their proof ends an imported link (below).
+
+Later, an owner who proves an imported account on the site (password or room
+code) ends its imported link (discord_link.end_imported_link); /connect
+marks the person's conflicts resolved.
 """
 
 from __future__ import annotations
@@ -31,7 +38,7 @@ from __future__ import annotations
 import logging
 from collections import Counter, defaultdict
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from core.bonk import BonkUsername, InvalidUsername, same_name
@@ -55,14 +62,25 @@ def import_links(bot_links, *, dry_run: bool = False) -> Counter:
     by_user = defaultdict(list)
     for row in bot_links:
         by_user[row.discord_user_id].append(row)
-    try:
-        with transaction.atomic():
-            for discord_user_id, rows in by_user.items():
-                _import_one(discord_user_id, rows, counts)
-            if dry_run:
+    if dry_run:
+        # Everything in one transaction, rolled back: exact counts, no writes.
+        try:
+            with transaction.atomic():
+                for discord_user_id, rows in by_user.items():
+                    _import_one(discord_user_id, rows, counts)
                 raise _DryRun
-    except _DryRun:
-        pass
+        except _DryRun:
+            pass
+    else:
+        # One transaction per Discord user: short locks while the site is up,
+        # and one failing person doesn't undo the rest.
+        for discord_user_id, rows in by_user.items():
+            try:
+                with transaction.atomic():
+                    _import_one(discord_user_id, rows, counts)
+            except IntegrityError:
+                counts["failed_try_again"] += 1
+                logger.exception("bonxbot link import failed for one Discord user")
     logger.info("bonxbot link import | dry_run=%s | %s", dry_run, dict(counts))
     return counts
 
@@ -81,37 +99,45 @@ def _import_one(discord_user_id: int, rows, counts: Counter) -> None:
         counts["discord_users_with_nothing_to_link"] += 1
         return
     main = next((account for account, is_main in usable if is_main), usable[0][0])
-    with transaction.atomic():
-        for account, _ in usable:
-            if account.pk != main.pk and not groups.same_group(main, account):
-                groups.join(main, account)
-                counts["accounts_grouped"] += 1
-        main.refresh_from_db()
-        anchor = main.account_group.main if main.account_group_id else main
-        DiscordLink.objects.create(
-            discord_user_id=discord_user_id, account=anchor, source=DiscordLink.IMPORT
-        )
-        log_event(anchor, "discord_imported", accounts=len(usable))
+    for account, _ in usable:
+        if account.pk != main.pk and not groups.same_group(main, account):
+            groups.join(main, account)
+            counts["accounts_grouped"] += 1
+    main.refresh_from_db()
+    anchor = main.account_group.main if main.account_group_id else main
+    DiscordLink.objects.create(
+        discord_user_id=discord_user_id, account=anchor, source=DiscordLink.IMPORT
+    )
+    log_event(anchor, "discord_imported", accounts=len(usable))
     counts["discord_users_linked"] += 1
     counts["accounts_linked"] += len(usable)
 
 
 def _usable_account(discord_user_id: int, name: str, counts: Counter) -> BonkUser | None:
-    """The site account to link for `name`, or None after recording why not."""
+    """The site account to link for `name`, or None after recording why not.
+    An existing account is only read here; a new one is made only for a
+    name no site account has."""
     try:
         username = BonkUsername(name)
     except InvalidUsername:
         _conflict(discord_user_id, name, DiscordImportConflict.INVALID_NAME, None, counts)
         return None
-    existed = _existing(username.value)
-    try:
-        account = site_account_for(username)
-    except ProtectedSiteAccount:
-        _conflict(discord_user_id, name, DiscordImportConflict.STAFF_ACCOUNT, existed, counts)
-        return None
-    if existed is None:
+    account = _existing(username.value)
+    if account is None:
+        try:
+            account = site_account_for(username)
+        except ProtectedSiteAccount:  # a staff account under another spelling
+            _conflict(discord_user_id, name, DiscordImportConflict.STAFF_ACCOUNT, None, counts)
+            return None
         counts["site_accounts_made"] += 1
         return account
+    if (
+        account.is_staff
+        or account.is_superuser
+        or (account.password and account.has_usable_password())
+    ):
+        _conflict(discord_user_id, name, DiscordImportConflict.STAFF_ACCOUNT, account, counts)
+        return None
     person = groups.member_ids(account)
     if BonkAccountLink.objects.filter(
         Q(password_proven_at__isnull=False) | Q(room_proven_at__isnull=False),
@@ -125,9 +151,6 @@ def _usable_account(discord_user_id: int, name: str, counts: Counter) -> BonkUse
         .exists()
     ):
         _conflict(discord_user_id, name, DiscordImportConflict.OTHER_DISCORD, account, counts)
-        return None
-    if account.is_staff or account.is_superuser:
-        _conflict(discord_user_id, name, DiscordImportConflict.STAFF_ACCOUNT, account, counts)
         return None
     return account
 

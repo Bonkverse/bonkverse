@@ -157,9 +157,11 @@ with `/connect`.
    run again (linked Discord users are skipped).
 4. Delete `BONXBOT_DATABASE_URL` from `bonkverse`.
 
-Run it after the BonxBot switch-over PR is merged but before turning on
-`DISCORD_CONNECT_ENABLED`, so BonxBot's links are already there when people
-start using the site's.
+Run it after the BonxBot switch-over PR is merged (so BonxBot's own table
+stops changing: a second run skips anyone already linked and won't pick up
+later BonxBot links) but before turning on `DISCORD_CONNECT_ENABLED`. Later, an
+owner who signs in to an imported account with its password or a room code
+ends that imported link; `/connect` marks their conflicts resolved.
 
 ## Rotating the Redis password
 
