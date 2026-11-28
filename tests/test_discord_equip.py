@@ -102,19 +102,105 @@ def test_too_big_skin(client, alice, skin, mocked_http):
 
 
 def test_a_rejected_token_twice_means_reconnect(client, alice, skin, mocked_http):
+    """bonk.io refuses, the broker can't refresh (no remember-me token):
+    reconnect, after one bonk.io call."""
     mocked_http.post(AVATAR_URL, json=load_bonk_fixture("avatar_update_token_expired"))
 
     reply = _equip(client, skin.pk)
 
     assert (reply.status_code, reply.json()["error"]) == (409, "not_connected")
+    assert [c.request.url for c in mocked_http.calls].count(AVATAR_URL) == 1
 
 
-def test_counts_against_the_same_wear_limit_as_the_site(client, alice, skin, settings):
-    settings.RATE_LIMITS = {**settings.RATE_LIMITS, "wear_burst": "0/m"}
+def test_bonkio_limiting_bonkverse(client, alice, skin, mocked_http):
+    mocked_http.post(AVATAR_URL, json={"r": "fail", "e": "ratelimited"})
 
     reply = _equip(client, skin.pk)
 
+    assert (reply.status_code, reply.json()["error"]) == (503, "rate_limited")
+    assert reply.json()["retry_after"] > 0
+
+
+def test_bonkio_down(client, alice, skin, mocked_http):
+    import requests
+
+    mocked_http.post(AVATAR_URL, body=requests.ConnectionError())
+
+    reply = _equip(client, skin.pk)
+
+    assert (reply.status_code, reply.json()["error"]) == (502, "unavailable")
+
+
+def test_the_login_pause_stops_it(client, alice, skin, monkeypatch):
+    from accounts.services import TokensPaused
+    from skins import wearing
+
+    def paused(link, *, force_refresh=False):
+        raise TokensPaused(120)
+
+    monkeypatch.setattr(wearing, "usable_bonk_token", paused)
+
+    reply = _equip(client, skin.pk)
+
+    assert (reply.status_code, reply.json()["error"], reply.json()["retry_after"]) == (
+        503,
+        "rate_limited",
+        120,
+    )
+
+
+@pytest.mark.parametrize("bad", ["2", 1.5, True, 0, 9])
+def test_bad_slots(client, alice, skin, bad):
+    reply = _equip(client, skin.pk, slot=bad)
+
+    assert (reply.status_code, reply.json()["error"]) == (400, "invalid_slot")
+
+
+def test_a_logging_failure_doesnt_turn_a_worn_skin_into_an_error(
+    client, alice, skin, mocked_http, monkeypatch
+):
+    from public_api.views import bot
+
+    mocked_http.post(AVATAR_URL, json=load_bonk_fixture("avatar_update_success"))
+    monkeypatch.setattr(bot, "log_event", lambda *a, **k: 1 / 0)
+
+    assert _equip(client, skin.pk).status_code == 200
+
+
+def test_an_inactive_link_isnt_worn_on(client, alice, skin):
+    from accounts.models import BonkAccountLink
+
+    BonkAccountLink.objects.filter(user=alice[0]).update(active=False)
+
+    assert _equip(client, skin.pk).json()["error"] == "not_connected"
+
+
+def test_counts_against_the_same_wear_limit_as_the_site(alice, skin, settings, mocked_http):
+    """One wear on the site uses up a 1-a-minute limit; /equip is then refused."""
+    settings.RATE_LIMITS = {**settings.RATE_LIMITS, "wear_burst": "1/m"}
+    mocked_http.post(AVATAR_URL, json=load_bonk_fixture("avatar_update_success"))
+    site = Client()
+    site.force_login(alice[0])
+    connect_bonk(site, alice[0], token="main-token", slot=2)
+    assert site.post(f"/api/skins/{skin.pk}/wear/").status_code == 200
+
+    reply = _equip(Client(), skin.pk)
+
     assert (reply.status_code, reply.json()["error"]) == (429, "rate_limited")
+
+
+def test_a_refusal_before_bonkio_costs_no_wear(client, skin, settings, mocked_http):
+    """not_connected doesn't spend the account's wear budget."""
+    settings.RATE_LIMITS = {**settings.RATE_LIMITS, "wear_burst": "1/m"}
+    mocked_http.post(AVATAR_URL, json=load_bonk_fixture("avatar_update_success"))
+    lone = UserFactory(username="NotConnected")
+    DiscordLink.objects.create(discord_user_id=ALICE, account=lone)
+
+    _equip(client, skin.pk)
+    _equip(client, skin.pk)
+
+    connect_bonk(Client(), lone, token="t")
+    assert _equip(client, skin.pk).status_code == 200
 
 
 def test_one_wear_at_a_time_per_account(client, alice, skin):

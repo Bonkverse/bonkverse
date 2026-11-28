@@ -17,8 +17,8 @@ the account Discord uses, skins/wearing.py). Errors: invalid_discord_id 400,
 invalid_code 400, code_expired 410, try_again 409, not_linked 404,
 not_your_account 404; equip: invalid_skin 400, skin_not_found 404,
 not_connected 409 (connect it for Wear on the site), wear_in_progress 429,
-rate_limited 429/503 (+ retry_after), avatar_too_big 422, unavailable 502,
-rejected 502.
+rate_limited 429/503 (+ retry_after), avatar_too_big 422, invalid_slot 400,
+unavailable 502, rejected 502.
 
 Errors: unauthorized 401, missing_query 400, invalid_username 400,
 skin_not_found 404, player_not_found 404, search_timeout 503, invalid_after 400,
@@ -28,6 +28,7 @@ the import codes (invalid_link 422, fetch_failed 502, render_failed 502, …).
 """
 
 import functools
+import logging
 import json
 import math
 
@@ -61,6 +62,8 @@ from skins.services import discord_id_or_none, wearing
 
 from .. import selectors
 from ..responses import fail, ok
+
+logger = logging.getLogger(__name__)
 
 MAX_RESULTS = 10
 MAX_QUERY = 100
@@ -421,19 +424,35 @@ def discord_equip(request, discord_user_id):
     account = discord_account(discord_id)
     if account is None:
         return fail("not_linked", 404)
+    requested_slot = body.get("slot")
+    if requested_slot is not None and (
+        not isinstance(requested_slot, int)
+        or isinstance(requested_slot, bool)
+        or AvatarSlot.parse(requested_slot) is None
+    ):
+        return fail("invalid_slot", 400)
+    # Same lookup as Wear on the site (skins/views/wear.py): any skin by id.
     skin = Skin.objects.filter(pk=skin_id).only("pk", "skin_code").first()
     if skin is None or not skin.skin_code:
         return fail("skin_not_found", 404)
+    link = bonk_link_for_account(account)
+    if link is None:
+        return fail("not_connected", 409, account=account.username)
+    # Counted only once a bonk.io call is about to happen, against the same
+    # per-account counters as the site's Wear (key = the account id, as
+    # limit(key="user_or_ip") uses for a signed-in account).
     for tier in wearing.RATE_TIERS:
         wait = hit(request, tier, group=wearing.RATE_GROUP, key=str(account.pk))
         if wait:
             return fail("rate_limited", 429, retry_after=wait)
-    link = bonk_link_for_account(account)
-    if link is None:
-        return fail("not_connected", 409, account=account.username)
-    slot = AvatarSlot.choose(body.get("slot"), link.active_slot)
+    # The requested slot, else the account's active slot, else bonk.io's
+    # default (the site would also look at the browser's session).
+    slot = AvatarSlot.choose(requested_slot, link.active_slot)
     refusal = wearing.wear(account, link, skin.skin_code, slot)
     if refusal:
         return _equip_refused(refusal, account)
-    log_event(account, "skin_worn", skin=skin, source="discord")
+    try:
+        log_event(account, "skin_worn", skin=skin, source="discord")
+    except Exception:  # bonk.io applied it: never answer an error for that
+        logger.exception("could not log a Discord wear")
     return ok({"account": account.username, "slot": slot.number, "skin_id": skin.pk})
