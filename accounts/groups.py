@@ -527,7 +527,10 @@ def make_main(request, account_id: int) -> None:
     if not _main_here(request, group):
         raise NotAllowed("Sign in to the current main account on this browser first.")
     AccountGroup.objects.filter(pk=group.pk).update(main=account)
-    _forget_discord_codes(member_ids(current))
+    ids = member_ids(current)
+    # The Discord link hangs on the main (ADR 0028): it moves with it.
+    DiscordLink.objects.filter(account_id__in=ids).update(account=account)
+    _forget_discord_codes(ids)
     log_event(current, "account_group_main_changed", account_id=account.pk, group_id=group.pk)
 
 

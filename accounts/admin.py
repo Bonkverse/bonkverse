@@ -33,7 +33,14 @@ class DiscordLinkAdmin(admin.ModelAdmin):
     list_display = ("discord_user_id", "discord_name", "account", "active", "source", "linked_at")
     list_filter = ("source",)
     search_fields = ("discord_user_id", "discord_name", "account__username")
-    readonly_fields = ("discord_user_id", "account", "active", "source", "linked_at")
+    readonly_fields = (
+        "discord_user_id",
+        "discord_name",
+        "account",
+        "active",
+        "source",
+        "linked_at",
+    )
 
     def has_add_permission(self, request):
         return False

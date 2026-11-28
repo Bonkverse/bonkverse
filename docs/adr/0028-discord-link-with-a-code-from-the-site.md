@@ -22,10 +22,12 @@ source of links, so Discord needs a way in that proves the person.
 - **One Discord account per person** (`DiscordLink`, anchored to the main;
   the person is that account's group). Linking another replaces it (logged
   as `discord_replaced`, a trail if someone else used your code); a Discord
-  account linked again moves to whoever linked it last. If the account the
-  link hangs on leaves its group, the link ends (it can't tell which side is
-  the person): they `/connect` again. An account joining a group that has a
-  link drops its own.
+  account linked again moves to whoever linked it last. The link moves with
+  the main when the main changes; if the account it hangs on leaves its
+  group, the link ends (it can't tell which side is the person) and they
+  `/connect` again. An account joining a group that has a link drops its
+  own. Unlinking (from Settings or Discord) also cancels any code still out.
+  Locks are taken person first, then codes, everywhere.
 - **What Discord may do:** `/whois`, `/switch` (which of the person's
   accounts Discord actions use, `DiscordLink.active`, the main by default),
   unlink Discord, and `/equip` (next PR). **Changing the main or removing
