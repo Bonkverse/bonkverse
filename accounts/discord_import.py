@@ -135,6 +135,7 @@ def _drop_links_on_proven_people() -> int:
     for link in DiscordLink.objects.filter(source=DiscordLink.IMPORT).select_related("account"):
         if proven & set(groups.member_ids(link.account)):
             link.delete()
+            log_event(link.account, "discord_disconnected", via="proven_during_import")
             dropped += 1
     return dropped
 

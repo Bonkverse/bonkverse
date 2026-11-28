@@ -148,7 +148,8 @@ with `/connect`.
    public connection URL (`DATABASE_PUBLIC_URL`), and add it to the
    `bonkverse` service as `BONXBOT_DATABASE_URL`. Never paste it into chat or
    a file.
-2. In a `railway ssh` shell on `bonkverse`:
+2. Off-peak (the dry run holds its writes until it rolls back), in a
+   `railway ssh` shell on `bonkverse`:
    `python manage.py import_bonxbot_links --dry-run`. It prints counts only:
    Discord users, linked, accounts made and grouped, and each kind of link
    left alone (`left_alone_needs_connect`, `left_alone_other_discord`,
