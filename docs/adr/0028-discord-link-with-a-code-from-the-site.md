@@ -31,8 +31,7 @@ source of links, so Discord needs a way in that proves the person.
 - **What Discord may do:** `/whois`, `/switch` (which of the person's
   accounts Discord actions use, `DiscordLink.active`, the main by default),
   unlink Discord, and `/equip`: wear a Bonkverse skin on that account with
-  its stored bonk.io token (`POST discord/<id>/equip/`, added in the next
-  PR). It runs the site's own wear code (`skins/wearing.py`: one wear at a
+  its stored bonk.io token (`POST discord/<id>/equip/`, phase 7 PR 1b). It runs the site's own wear code (`skins/wearing.py`: one wear at a
   time per account, one token refresh) and counts against the same
   per-account `wear_burst` / `wear` limits; an account not connected for
   Wear answers `not_connected` (connect it on the site). **Changing the main or removing
