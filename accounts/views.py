@@ -29,6 +29,7 @@ from core.ratelimits import limit
 from players import selectors as player_selectors
 
 from . import (
+    discord_link,
     appearance,
     bot_check,
     devices,
@@ -421,6 +422,38 @@ def show_on_profiles_view(request):
             if show
             else "Your profiles no longer list your other accounts.",
         )
+    return redirect(_back(request))
+
+
+@login_required
+@require_POST
+@limit("write")
+def discord_code(request):
+    """Settings: a one-time code for BonxBot's /connect (discord_link.py).
+    Shown once, on the page it redirects back to."""
+    try:
+        new = discord_link.make_code(request)
+    except groups.NotAllowed as refusal:
+        messages.error(request, refusal.message)
+    else:
+        request.session["bv_discord_code"] = {
+            "code": new.code,
+            "expires_at": new.expires_at.isoformat(),
+        }
+    return redirect(_back(request))
+
+
+@login_required
+@require_POST
+@limit("write")
+def discord_disconnect(request):
+    """Settings: unlink the person's Discord account."""
+    try:
+        discord_link.disconnect_here(request)
+    except groups.NotAllowed as refusal:
+        messages.error(request, refusal.message)
+    else:
+        messages.success(request, "Discord is no longer linked to your accounts.")
     return redirect(_back(request))
 
 

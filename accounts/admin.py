@@ -5,7 +5,7 @@ The admin site's login (through bonk.io) is set up in skins/admin.py.
 
 from django.contrib import admin
 
-from .models import BonkUser
+from .models import DiscordLink, BonkUser
 
 
 @admin.register(BonkUser)
@@ -22,4 +22,18 @@ class BonkUserAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         # Accounts are created by signing in with bonk.io.
+        return False
+
+
+@admin.register(DiscordLink)
+class DiscordLinkAdmin(admin.ModelAdmin):
+    """BonxBot's Discord links (discord_link.py, ADR 0028). Staff can see and
+    remove one; links are made only by /connect or the BonxBot import."""
+
+    list_display = ("discord_user_id", "discord_name", "account", "active", "source", "linked_at")
+    list_filter = ("source",)
+    search_fields = ("discord_user_id", "discord_name", "account__username")
+    readonly_fields = ("discord_user_id", "account", "active", "source", "linked_at")
+
+    def has_add_permission(self, request):
         return False

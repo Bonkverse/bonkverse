@@ -15,4 +15,18 @@ urlpatterns = [
     path("players/<username:username>/", views.player, name="player"),
     path("maps/decode/", views.decode_map, name="decode_map"),
     path("collection/", views.collect, name="collect"),
+    # Discord link (accounts/discord_link.py, ADR 0028).
+    path("discord/connect/", views.discord_connect, name="discord_connect"),
+    path(
+        "discord/by-account/<username:username>/",
+        views.discord_by_account,
+        name="discord_by_account",
+    ),
+    path("discord/<str:discord_user_id>/", views.discord_person, name="discord_person"),
+    path("discord/<str:discord_user_id>/switch/", views.discord_switch, name="discord_switch"),
+    path(
+        "discord/<str:discord_user_id>/disconnect/",
+        views.discord_disconnect,
+        name="discord_disconnect",
+    ),
 ]
