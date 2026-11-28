@@ -22,7 +22,7 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -36,6 +36,8 @@ CODE_MINUTES = 10
 CODE_LENGTH = 8
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L
 NAME_MAX = 64
+# The code just made, until Settings shows it once (then it's dropped).
+FRESH_CODE_KEY = "bv_discord_code"
 
 
 class LinkProblem(Exception):
@@ -76,9 +78,9 @@ def make_code(request) -> NewCode:
     if not groups.main_signed_in_here(request):
         raise groups.NotAllowed("Sign in to your main account on this browser first.")
     anchor = _main_of(request.user)
-    DiscordConnectCode.objects.filter(
-        account_id__in=groups.member_ids(anchor), used_at__isnull=True
-    ).delete()
+    # The person's earlier codes stop working; everyone's spent ones go.
+    DiscordConnectCode.objects.filter(account_id__in=groups.member_ids(anchor)).delete()
+    DiscordConnectCode.objects.filter(expires_at__lt=timezone.now()).delete()
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
     expires_at = timezone.now() + timedelta(minutes=CODE_MINUTES)
     DiscordConnectCode.objects.create(account=anchor, code_hash=_hash(code), expires_at=expires_at)
@@ -120,7 +122,14 @@ def connect(discord_user_id: int, code: str, discord_name: str = "") -> DiscordL
         found.used_at = now
         found.save(update_fields=["used_at"])
         anchor = _main_of(found.account)
+        # Lock the person (their main), so two /connects for them queue up.
+        BonkUser.objects.select_for_update().get(pk=anchor.pk)
         # One per person, one person per Discord account.
+        replaced = list(
+            DiscordLink.objects.filter(account_id__in=groups.member_ids(anchor))
+            .exclude(discord_user_id=discord_user_id)
+            .values_list("discord_user_id", flat=True)
+        )
         DiscordLink.objects.filter(account_id__in=groups.member_ids(anchor)).delete()
         DiscordLink.objects.filter(discord_user_id=discord_user_id).delete()
         try:
@@ -133,6 +142,9 @@ def connect(discord_user_id: int, code: str, discord_name: str = "") -> DiscordL
         except IntegrityError as error:  # two /connects for one Discord account at once
             raise LinkProblem("try_again", "Try again in a moment.") from error
     log_event(anchor, "discord_connected")
+    if replaced:
+        # A trail for the owner if someone else used their code.
+        log_event(anchor, "discord_replaced", previous=[str(i) for i in replaced])
     return link
 
 
@@ -261,12 +273,27 @@ def settings_card(request) -> dict:
     """What Settings shows: the linked Discord account, whether this
     browser may change it, and a code made a moment ago (shown once)."""
     link = link_for(request.user)
-    fresh = request.session.pop("bv_discord_code", None)
+    # Shown once, and only while it still works.
+    fresh = request.session.pop(FRESH_CODE_KEY, None) or {}
+    code = ""
+    try:
+        if timezone.now() < datetime.fromisoformat(fresh.get("expires_at", "")):
+            code = fresh.get("code", "")
+    except (TypeError, ValueError):
+        pass
     return {
         "linked": link is not None,
         "name": link.discord_name if link else "",
         "imported": bool(link and link.source == DiscordLink.IMPORT),
         "can_change": groups.main_signed_in_here(request),
-        "code": fresh["code"] if fresh else "",
+        "code": code,
         "minutes": CODE_MINUTES,
+    }
+
+
+def remember_fresh_code(request, new: NewCode) -> None:
+    """Keep a code just made for the next Settings page (and only that one)."""
+    request.session[FRESH_CODE_KEY] = {
+        "code": new.code,
+        "expires_at": new.expires_at.isoformat(),
     }

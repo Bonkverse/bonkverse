@@ -436,10 +436,7 @@ def discord_code(request):
     except groups.NotAllowed as refusal:
         messages.error(request, refusal.message)
     else:
-        request.session["bv_discord_code"] = {
-            "code": new.code,
-            "expires_at": new.expires_at.isoformat(),
-        }
+        discord_link.remember_fresh_code(request, new)
     return redirect(_back(request))
 
 

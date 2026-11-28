@@ -41,7 +41,7 @@ from core.bonk.levels import level_for_xp
 
 from . import devices, known_accounts
 from .events import log_event
-from .models import AccountGroup, BonkAccountLink, BonkUser
+from .models import AccountGroup, BonkAccountLink, BonkUser, DiscordLink
 from .signals import account_joined_group
 
 logger = logging.getLogger(__name__)
@@ -462,6 +462,10 @@ def join(owner: BonkUser, account: BonkUser) -> AccountGroup:
     account.save(
         update_fields=["account_group", "joined_group_at", "theme", "seasonal", "appearance_at"]
     )
+    # One Discord account per person: if the group has one, the joining
+    # account's own (from when it was alone) ends; otherwise the group takes it.
+    if DiscordLink.objects.filter(account_id__in=others).exists():
+        DiscordLink.objects.filter(account=account).delete()
     account_joined_group.send(sender=BonkUser, account=account, group=group, others=others)
     log_event(owner, "account_group_joined", account_id=account.pk, group_id=group.pk)
     logger.info("account joined a group | group=%s | account=%s", group.pk, account.pk)
@@ -546,6 +550,10 @@ def _leave(account: BonkUser) -> None:
     account.account_group = None
     account.joined_group_at = None
     account.save(update_fields=["account_group", "joined_group_at"])
+    # The group's Discord link hangs on this account: it can't tell which
+    # side is the person now, so it ends (they /connect again, ADR 0028).
+    if DiscordLink.objects.filter(account=account).delete()[0]:
+        log_event(account, "discord_disconnected", via="left_group")
     rest = list(BonkUser.objects.filter(account_group=group).order_by("joined_group_at", "pk"))
     if len(rest) <= 1:
         BonkUser.objects.filter(account_group=group).update(

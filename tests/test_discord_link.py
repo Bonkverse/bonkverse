@@ -289,7 +289,7 @@ def test_needs_the_bot_token(client, path):
     assert client.get(f"/api/bot/{path}", HTTP_AUTHORIZATION="Bearer wrong").status_code == 401
 
 
-@pytest.mark.parametrize("bad", ["", "abc", "-5", "0", "1" * 21])
+@pytest.mark.parametrize("bad", ["", "abc", "-5", "0", "1" * 21, "²", "①", "9" * 19, "١٢٣"])
 def test_bad_discord_ids_are_refused(client, bad):
     reply = _connect(client, bad, "ABCD-2345")
 
@@ -300,3 +300,85 @@ def test_unknown_discord_user(client):
     reply = client.get(f"/api/bot/discord/{BOB}/", **AUTH)
 
     assert (reply.status_code, reply.json()["error"]) == (404, "not_linked")
+
+
+# ── Review of 2fc926a ───────────────────────────────────────────────────
+
+
+def test_the_main_leaving_ends_the_link(client, person):
+    """The link hangs on the main; it can't tell which side is the person."""
+    main, alt = person
+    _connect(client, ALICE, _code(client))
+
+    groups.take_out(main)
+
+    assert not DiscordLink.objects.exists()
+
+
+def test_a_new_main_keeps_the_link(client, person):
+    main, alt = person
+    _connect(client, ALICE, _code(client))
+    main.account_group.main = alt
+    main.account_group.save()
+
+    data = client.get(f"/api/bot/discord/{ALICE}/?viewer={ALICE}", **AUTH).json()["data"]
+
+    assert data["main"] == "AliceAlt" and sorted(data["accounts"]) == ["AliceAlt", "AliceMain"]
+
+
+def test_joining_a_linked_group_drops_the_newcomers_own_link(client, person):
+    main, _ = person
+    _connect(client, ALICE, _code(client))
+    newcomer = _account("Newcomer", 8)
+    DiscordLink.objects.create(discord_user_id=BOB, account=newcomer)
+
+    groups.join(main, newcomer)
+
+    assert list(DiscordLink.objects.values_list("discord_user_id", flat=True)) == [ALICE]
+
+
+def test_the_code_shows_once_and_not_after_it_expires(client, person):
+    client.post("/accounts/discord/code/", {"next": "/settings/profile/"})
+    first = client.get("/settings/profile/").content.decode()
+    again = client.get("/settings/profile/").content.decode()
+
+    shown = re.compile(r"/connect [A-Z0-9]{4}-[A-Z0-9]{4}")
+    assert shown.search(first) and not shown.search(again)
+
+    client.post("/accounts/discord/code/", {"next": "/settings/profile/"})
+    session = client.session
+    session["bv_discord_code"]["expires_at"] = "2000-01-01T00:00:00+00:00"
+    session.save()
+    assert not shown.search(client.get("/settings/profile/").content.decode())
+
+
+def test_settings_actions_need_sign_in_and_post(client):
+    assert client.post("/accounts/discord/code/").status_code == 302
+    assert "/login/" in client.post("/accounts/discord/code/")["Location"]
+    assert not DiscordConnectCode.objects.exists()
+
+
+def test_settings_actions_are_post_only(client, person):
+    assert client.get("/accounts/discord/code/").status_code == 405
+
+
+def test_replacing_a_link_is_logged(client, person):
+    from accounts.models import UserEvent
+
+    _connect(client, ALICE, _code(client))
+    _connect(client, BOB, _code(client))
+
+    event = UserEvent.objects.get(event_type="discord_replaced")
+    assert event.metadata["previous"] == [str(ALICE)]
+
+
+def test_old_codes_are_cleaned_up(client, person):
+    stale = DiscordConnectCode.objects.create(
+        account=_account("Someone", 3),
+        code_hash="0" * 64,
+        expires_at=timezone.now() - datetime.timedelta(hours=1),
+    )
+
+    _code(client)
+
+    assert not DiscordConnectCode.objects.filter(pk=stale.pk).exists()
