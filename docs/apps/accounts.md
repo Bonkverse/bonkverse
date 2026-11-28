@@ -25,6 +25,8 @@ Names are in the `accounts` namespace (`app_name` in `accounts/urls.py`): `{% ur
 | `/login/friend/<id>/status/` | `friend_request_status` | Removed: answers `410` "refused" so an open waiting page says friend requests are gone |
 | `/accounts/browsers/remove/` | `remove_trusted_browser` | POST `device`: stop trusting one of the group's browsers (main signed in here) |
 | `/accounts/show-on-profiles/` | `show_on_profiles` | POST `show=1/0`: "Also plays as…" on the group's profiles (main signed in here) |
+| `/accounts/discord/code/` | `discord_code` | POST: a one-time code for BonxBot's `/connect`, shown once in Settings (main signed in here; ADR 0028) |
+| `/accounts/discord/disconnect/` | `discord_disconnect` | POST: unlink the person's Discord account (main signed in here) |
 
 ## A person's bonk.io accounts (groups)
 
@@ -42,6 +44,10 @@ RFC-0003 phase 5, [ADR 0023](../adr/0023-account-groups-of-site-accounts.md), `a
 - **Level 5 to vote:** `bonk_level(user)` reads the XP stored at the account's last sign-in.
 - **Privacy:** per account; "Apply these to all my accounts" (`players` settings) and "Also plays as…" (`AccountGroup.show_on_profiles`, `/accounts/show-on-profiles/`, `shown_alongside(user)` on profiles) need the main signed in on this browser (`main_signed_in_here`).
 - `manage.py group_linked_accounts` (dry run; `--run`) converts site accounts that hold links to several bonk.io accounts, from before groups: each link moves to its own account's site account, all in one group, main = the most recently connected.
+
+## Discord (phase 7, ADR 0028)
+
+One Discord account per person, linked with a code from the site: the main, signed in here by its own proof, gets a code in Settings ("Get a code for /connect", 10 minutes, once) and runs `/connect CODE` in BonxBot. BonxBot's API (`/api/bot/discord/…`, `public_api/views/bot.py`) then answers `/whois` (following "Also plays as…"), `/switch` (which account Discord actions use) and unlinking. Changing the main or removing accounts stays on the site.
 
 ## Public entry points for other apps
 
@@ -107,6 +113,8 @@ accounts/
   known_accounts.py     # "Choose an account": the bv_known cookie
   used_here.py          # add accounts used on this browser to your group
   link_claims.py        # what claims share: per-name limit, name checks, ClaimProblem
+  discord_link.py       # the Discord link: /connect codes, whois, switch (ADR 0028)
+  retire_friend_requests.py  # one-off: take back what friend requests gave (ADR 0024)
   tasks.py              # end_other_sessions
   context_processors.py # viewer_accounts: the header's account switcher
   sessions.py           # 90-day sign-ins, renewed at most once a day
@@ -128,6 +136,8 @@ accounts/
 | `BonkUser` | `skins_bonkuser` (+ `skins_bonkuser_groups`, `skins_bonkuser_user_permissions`) | The site account: `AUTH_USER_MODEL`, a bonk.io username, no usable password (sign-in is through bonk.io). Admin: `/admin/accounts/bonkuser/` |
 | `AccountGroup` | `accounts_accountgroup` | A person's bonk.io accounts: `main`, `show_on_profiles` ("Also plays as…"), and `BonkUser.account_group` / `joined_group_at` on each member. Never one member (groups.py deletes it) |
 | `LinkClaim` | `accounts_linkclaim` | A sign-in claim, now always a room code (`method="room"`; `"friend"` rows are history): `name`/`name_key`, `purpose` (sign_in/add), `requested_by`, `status`, `started_at`/`expires_at`, `bonk_name`/`bonk_level` when proven, `room_id`, `wrong_codes` |
+| `DiscordLink` | `accounts_discordlink` | A person's Discord account (ADR 0028): `discord_user_id` (unique), `discord_name`, `account` (the anchor, the main when linked; the person is its group), `active` (which account Discord actions use; unset = the main), `source` (connect/import). One per person |
+| `DiscordConnectCode` | `accounts_discordconnectcode` | A one-time `/connect` code: `account`, `code_hash` (HMAC), `expires_at` (10 min), `used_at` |
 | `TrustedDevice` | `accounts_trusteddevice` | A browser where the group's main signed in: `group`, `device_hash` (SHA-256 of the `bv_device` cookie), `label`, `created_at`, `last_used_at` |
 | `UserEvent` | `skins_userevent` | The event log: one row per thing a person (or the site for them) did. Written only by `log_event`. Moved from `skins` in 5.6c, no data moved (`accounts.0003`, `skins.0035`) |
 | `BonkAccountLink` | `skins_bonkaccountlink` | A site account ↔ a `players.BonkPlayer`, with the bonk.io session token from the latest login, encrypted (`encrypt_token()` / `bonk_token()`, [ADR 0016](../adr/0016-bonk-tokens-encrypted-at-rest.md)), when it stops being usable (`token_expires_at`, from the token's `exp`; `bonk_token()` returns None after it) the account's active slot (`active_slot`), and with "Keep me connected" bonk.io's remember-me token, encrypted the same way (`remember_token_encrypted`, `remember_token()`; `remember_status`: none, active or revoked; `last_refreshed_at`) |

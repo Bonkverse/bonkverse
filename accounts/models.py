@@ -393,3 +393,53 @@ class LinkClaim(models.Model):
 
     def __str__(self):
         return f"claim {self.pk} ({self.purpose}, {self.status})"
+
+
+class DiscordLink(models.Model):
+    """The Discord account of one person: their group of bonk.io accounts,
+    or a single account without a group (RFC-0003 phase 7, ADR 0028).
+
+    `account` is the account it's anchored to, the group's main when it was
+    linked; the person is that account's group (groups.members). One Discord
+    account per person: linking another replaces it (discord_link.py).
+    `active` is which account Discord actions use (BonxBot's /switch); unset
+    means the main. Made by `/connect CODE` with a code from the site's
+    Settings (DiscordConnectCode), or imported from BonxBot (`source`).
+    """
+
+    CONNECT = "connect"
+    IMPORT = "import"
+    SOURCES = [(CONNECT, "Code from the site"), (IMPORT, "Imported from BonxBot")]
+
+    discord_user_id = models.BigIntegerField(unique=True)
+    # Shown in Settings ("Linked to @name"); BonxBot sends it with /connect.
+    discord_name = models.CharField(max_length=64, blank=True)
+    account = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="discord_links"
+    )
+    active = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    source = models.CharField(max_length=10, choices=SOURCES, default=CONNECT)
+    linked_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Discord {self.discord_user_id} → account {self.account_id}"
+
+
+class DiscordConnectCode(models.Model):
+    """A one-time code for BonxBot's `/connect CODE` (discord_link.py): made
+    in Settings by the group's main, signed in on that browser by its own
+    proof. Stored as an HMAC; good for CODE_MINUTES, once."""
+
+    account = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    code_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)

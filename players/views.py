@@ -15,6 +15,7 @@ from accounts.services import (
     active_link,
     bonk_connection,
     disconnect_bonk,
+    discord_settings,
     group_member_ids,
     main_signed_in_here,
     trusted_browsers,
@@ -239,6 +240,7 @@ def profile_settings(request):
             "group_shown_on_profiles": bool(
                 request.user.account_group_id and request.user.account_group.show_on_profiles
             ),
+            "discord": discord_settings(request),
         },
     )
 

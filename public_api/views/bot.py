@@ -9,6 +9,12 @@ or decoding (integrations/map_decoder.py).
 
     {"ok": true, "data": {...}}  /  {"ok": false, "error": "skin_not_found"}
 
+Discord (RFC-0003 phase 7, ADR 0028): POST discord/connect/ {discord_user_id,
+code, discord_name}; GET discord/<id>/?viewer=<id> (/whois); GET
+discord/by-account/<username>/; POST discord/<id>/switch/ {username}; POST
+discord/<id>/disconnect/. Errors: invalid_discord_id 400, invalid_code 400,
+code_expired 410, try_again 409, not_linked 404, not_your_account 404.
+
 Errors: unauthorized 401, missing_query 400, invalid_username 400,
 skin_not_found 404, player_not_found 404, search_timeout 503, invalid_after 400,
 missing_code 400, map_rejected 422 (+ "detail"), upstream_unavailable 503;
@@ -24,7 +30,17 @@ from django.db import OperationalError
 from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt
 
-from accounts.services import ProtectedSiteAccount, log_event, site_account_for
+from accounts.services import (
+    DiscordLinkProblem,
+    ProtectedSiteAccount,
+    connect_discord,
+    disconnect_discord,
+    discord_whois,
+    discord_whois_account,
+    log_event,
+    site_account_for,
+    switch_discord_account,
+)
 from core.bonk import BonkUsername, InvalidUsername
 from core.bot_auth import bot_authorized
 from core.ratelimits import limit
@@ -259,3 +275,96 @@ def collect(request):
             ),
         }
     )
+
+
+# ── Discord link (accounts/discord_link.py, ADR 0028) ─────────────────
+
+
+def _discord_id(value) -> int | None:
+    """A Discord snowflake (positive, at most 20 digits), or None."""
+    text = str(value or "").strip()
+    if not text.isdigit() or len(text) > 20 or int(text) <= 0:
+        return None
+    return int(text)
+
+
+def _json_body(request) -> dict:
+    try:
+        body = json.loads(request.body or b"{}")
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+_LINK_STATUS = {
+    "invalid_code": 400,
+    "code_expired": 410,
+    "try_again": 409,
+    "not_linked": 404,
+    "not_your_account": 404,
+}
+
+
+def _link_problem(problem: DiscordLinkProblem):
+    return fail(problem.code, _LINK_STATUS.get(problem.code, 400))
+
+
+@bot_endpoint("POST")
+def discord_connect(request):
+    """/connect CODE: link the Discord user to the person who made the code."""
+    body = _json_body(request)
+    discord_id = _discord_id(body.get("discord_user_id"))
+    if discord_id is None:
+        return fail("invalid_discord_id", 400)
+    name = body.get("discord_name")
+    try:
+        link = connect_discord(
+            discord_id, str(body.get("code") or ""), name if isinstance(name, str) else ""
+        )
+    except DiscordLinkProblem as problem:
+        return _link_problem(problem)
+    return ok(discord_whois(link.discord_user_id, viewer_discord_id=link.discord_user_id))
+
+
+@bot_endpoint("GET")
+def discord_person(request, discord_user_id):
+    """/whois @someone: what `viewer` may see of that Discord user's accounts."""
+    discord_id = _discord_id(discord_user_id)
+    if discord_id is None:
+        return fail("invalid_discord_id", 400)
+    data = discord_whois(discord_id, viewer_discord_id=_discord_id(request.GET.get("viewer")))
+    return ok(data) if data else fail("not_linked", 404)
+
+
+@bot_endpoint("GET")
+def discord_by_account(request, username):
+    """/whois NAME: the Discord user of a bonk.io account, when that's shown."""
+    data = discord_whois_account(username)
+    return ok(data) if data else fail("not_linked", 404)
+
+
+@bot_endpoint("POST")
+def discord_switch(request, discord_user_id):
+    """/switch NAME: which of the person's accounts Discord actions use."""
+    discord_id = _discord_id(discord_user_id)
+    if discord_id is None:
+        return fail("invalid_discord_id", 400)
+    username = _json_body(request).get("username")
+    if not isinstance(username, str) or not username.strip():
+        return fail("invalid_username", 400)
+    try:
+        account = switch_discord_account(discord_id, username.strip())
+    except DiscordLinkProblem as problem:
+        return _link_problem(problem)
+    return ok({"active": account.username})
+
+
+@bot_endpoint("POST")
+def discord_disconnect(request, discord_user_id):
+    """Unlink this Discord user (from Discord)."""
+    discord_id = _discord_id(discord_user_id)
+    if discord_id is None:
+        return fail("invalid_discord_id", 400)
+    if not disconnect_discord(discord_id):
+        return fail("not_linked", 404)
+    return ok({"disconnected": True})

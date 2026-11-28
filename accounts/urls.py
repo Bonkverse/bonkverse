@@ -32,6 +32,8 @@ urlpatterns = [
     path("accounts/show-on-profiles/", views.show_on_profiles_view, name="show_on_profiles"),
     path("accounts/browsers/remove/", views.remove_trusted_browser, name="remove_trusted_browser"),
     path("accounts/add-used-here/", views.add_used_here, name="add_used_here"),
+    path("accounts/discord/code/", views.discord_code, name="discord_code"),
+    path("accounts/discord/disconnect/", views.discord_disconnect, name="discord_disconnect"),
     path(
         "accounts/one-click/remove/",
         views.remove_one_click_browser,

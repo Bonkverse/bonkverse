@@ -130,13 +130,44 @@ Save button is only for browsers without scripts.
         <p class="pv-fine">None yet. Sign in to your main account on a browser to switch to all your accounts there without their passwords.</p>
       {% endif %}
     {% endif %}
+    {# BonxBot's Discord link (accounts/discord_link.py, ADR 0028): one Discord account per person. #}
+    <h3 class="pv-subtitle" id="discord">Discord</h3>
+    {% if discord.linked %}
+      <p class="pv-fine">
+        Linked to Discord{% if discord.name %} as <strong>{{ discord.name }}</strong>{% endif %}{% if discord.imported %} (brought over from BonxBot){% endif %}.
+        BonxBot uses your accounts for submissions, <code>/whois</code>, <code>/switch</code> and <code>/equip</code>.
+      </p>
+    {% else %}
+      <p class="pv-fine">Link your Discord account so BonxBot knows these accounts are yours.</p>
+    {% endif %}
+    {% if discord.code %}
+      <p class="bv-notice" role="status">
+        In Discord, run <code>/connect {{ discord.code }}</code> within {{ discord.minutes }} minutes. The code works once. Never give it to anyone.
+      </p>
+    {% endif %}
+    {% if discord.can_change %}
+      <span class="pv-actions">
+        <form method="post" action="{% url 'accounts:discord_code' %}">
+          {% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}#discord">
+          <button type="submit" class="bv-btn">{% if discord.linked %}Link a different Discord account{% else %}Get a code for /connect{% endif %}</button>
+        </form>
+        {% if discord.linked %}
+          <form method="post" action="{% url 'accounts:discord_disconnect' %}">
+            {% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}#discord">
+            <button type="submit" class="bv-btn">Unlink Discord</button>
+          </form>
+        {% endif %}
+      </span>
+    {% else %}
+      <p class="pv-fine">To change it, sign in to your main account on this browser.</p>
+    {% endif %}
     {% if used_here %}
       {% with back=request.path|add:"#accounts" %}{% include "accounts/_used_here.html" %}{% endwith %}
     {% endif %}
     {# Where this account signs back in with one click from "Choose an account" (accounts/devices.py, ADR 0025). #}
     <h3 class="pv-subtitle">One-click sign-in</h3>
     {% if one_click_browsers %}
-      <p class="pv-fine">After signing out, {{ request.user.username }} signs back in on these browsers with one click, until the date shown. Then it asks for your password or a friend request again.</p>
+      <p class="pv-fine">After signing out, {{ request.user.username }} signs back in on these browsers with one click, until the date shown. Then it asks for your password or a room code again.</p>
       <ul class="pv-account-list">
         {% for browser in one_click_browsers %}
           <li class="pv-account-row">
@@ -152,7 +183,7 @@ Save button is only for browsers without scripts.
         {% endfor %}
       </ul>
     {% else %}
-      <p class="pv-fine">None. Signing in with your password or a friend request lets that browser sign you back in with one click for a while.</p>
+      <p class="pv-fine">None. Signing in with your password or a room code lets that browser sign you back in with one click for a while.</p>
     {% endif %}
     <div class="pv-actions">
       <a class="bv-btn bv-btn--primary" href="{% url 'accounts:login' %}?add=1&amp;next={{ request.path|urlencode }}">Add bonk.io account</a>

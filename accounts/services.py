@@ -27,6 +27,11 @@
   site account for a bonk.io name, made if
   it doesn't exist yet, exactly as first sign-in makes it (sign_in.py). For
   BonxBot, which verifies players itself (public_api/views/bot.py).
+- The Discord link (discord_link.py, ADR 0028): `discord_settings(request)`
+  for Settings; for BonxBot's API `connect_discord(discord_id, code, name)`,
+  `discord_whois(discord_id, viewer_discord_id=...)`,
+  `discord_whois_account(username)`, `switch_discord_account(discord_id,
+  username)`, `disconnect_discord(discord_id)`, raising `DiscordLinkProblem`.
 
 The in-page login on wear (skins/views/wear.py) uses the first two; it only
 refreshes the bonk.io token for a player who is already signed in.
@@ -52,6 +57,15 @@ from .bonk_tokens import disconnect as disconnect_bonk
 from .bonk_tokens import usable_token as usable_bonk_token
 from .sign_in import ProtectedSiteAccount, connect_from_wear, sign_in, site_account_for
 from .used_here import rows as used_here_rows
+
+# Discord link (RFC-0003 phase 7, ADR 0028): Settings and BonxBot's API.
+from .discord_link import LinkProblem as DiscordLinkProblem
+from .discord_link import connect as connect_discord
+from .discord_link import disconnect as disconnect_discord
+from .discord_link import settings_card as discord_settings
+from .discord_link import switch as switch_discord_account
+from .discord_link import whois as discord_whois
+from .discord_link import whois_account as discord_whois_account
 
 __all__ = [
     "attempt_login",
@@ -81,4 +95,11 @@ __all__ = [
     "sign_in",
     "site_account_for",
     "ProtectedSiteAccount",
+    "DiscordLinkProblem",
+    "connect_discord",
+    "disconnect_discord",
+    "discord_settings",
+    "switch_discord_account",
+    "discord_whois",
+    "discord_whois_account",
 ]
