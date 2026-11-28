@@ -159,11 +159,13 @@ def connect(discord_user_id: int, code: str, discord_name: str = "") -> DiscordL
             )
         except IntegrityError as error:  # two /connects for one Discord account at once
             raise LinkProblem("try_again", "Try again in a moment.") from error
-    # Whatever the BonxBot import left alone for this person is now settled.
-    names = list(BonkUser.objects.filter(pk__in=person_ids).values_list("username", flat=True))
-    DiscordImportConflict.objects.filter(resolved_at__isnull=True, bonk_username__in=names).update(
-        resolved_at=now
-    )
+    # What the BonxBot import left alone for this Discord user's own accounts
+    # is now settled. Another Discord user's conflict over the same name isn't.
+    DiscordImportConflict.objects.filter(
+        resolved_at__isnull=True,
+        discord_user_id=discord_user_id,
+        site_account_id__in=person_ids,
+    ).update(resolved_at=now)
     log_event(anchor, "discord_connected")
     if replaced:
         # A trail for the owner if someone else used their code.
@@ -307,13 +309,20 @@ def disconnect_here(request) -> None:
 
 def end_imported_link(user: BonkUser) -> None:
     """`user`'s owner just proved it on the site (password or room code): a
-    link imported from BonxBot for its person ends. Those were made by
-    friend request (discord_import.py); the owner links Discord with
-    /connect if they want it. Links made with /connect stay."""
+    link imported from BonxBot for its person ends, and `user` leaves the
+    group that import made. Those were made by friend request
+    (discord_import.py); the owner links Discord with /connect and groups
+    their accounts again if they want. Links made with /connect stay."""
     ids = groups.member_ids(user)
     imported = DiscordLink.objects.filter(account_id__in=ids, source=DiscordLink.IMPORT)
     if imported.delete()[0]:
         log_event(user, "discord_disconnected", via="owner_proved_on_site")
+        # The group came from the same import: the account leaves it too.
+        # (sign_in._reclaim can't see this: imported accounts have no bonk.io
+        # link to compare proofs on.)
+        if user.account_group_id is not None:
+            groups.take_out(user)
+            user.refresh_from_db()
 
 
 # ── Settings ──────────────────────────────────────────────────────────

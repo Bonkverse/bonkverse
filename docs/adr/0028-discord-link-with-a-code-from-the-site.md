@@ -63,10 +63,14 @@ or whose person has a proven account (`needs_connect`); a person linked to
 another Discord user (`other_discord`); a staff or admin account; a name
 bonk.io can't have. `--dry-run` runs it all inside a transaction and rolls
 back. Only the listed accounts move: other members of their old groups stay.
-A real run takes one transaction per Discord user. Imported links stay
-second-class: when an owner later proves the account on the site (password
-or room code), its imported link ends (`end_imported_link`); `/connect`
-links stay, and `/connect` marks the person's conflicts resolved.
+A real run takes one transaction per Discord user (a failure skips that
+person only), then sweeps away any imported link whose person someone proved
+during the run. Imported links stay second-class: when an owner later proves
+the account on the site (password or room code), its imported link ends and
+the account leaves the group the import made (`end_imported_link`; the
+import's accounts have no bonk.io link, so `sign_in._reclaim` can't see
+them). `/connect` links stay, and `/connect` marks that Discord user's own
+conflicts resolved.
 
 **Consequences.**
 
