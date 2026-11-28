@@ -130,7 +130,8 @@ Save button is only for browsers without scripts.
         <p class="pv-fine">None yet. Sign in to your main account on a browser to switch to all your accounts there without their passwords.</p>
       {% endif %}
     {% endif %}
-    {# BonxBot's Discord link (accounts/discord_link.py, ADR 0028): one Discord account per person. #}
+    {# BonxBot's Discord link (accounts/discord_link.py, ADR 0028): one Discord account per person. Off until BonxBot uses it. #}
+    {% if discord %}
     <h3 class="pv-subtitle" id="discord">Discord</h3>
     {% if discord.linked %}
       <p class="pv-fine">
@@ -160,6 +161,7 @@ Save button is only for browsers without scripts.
       </span>
     {% else %}
       <p class="pv-fine">To change it, sign in to your main account on this browser.</p>
+    {% endif %}
     {% endif %}
     {% if used_here %}
       {% with back=request.path|add:"#accounts" %}{% include "accounts/_used_here.html" %}{% endwith %}

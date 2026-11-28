@@ -40,6 +40,11 @@ source of links, so Discord needs a way in that proves the person.
   `<id>/?viewer=<id>`, `by-account/<name>/`, `<id>/switch/`,
   `<id>/disconnect/`.
 - **Staff** see and can remove links in the admin; nobody adds them there.
+- **The Settings card is off** (`DISCORD_CONNECT_ENABLED`) until BonxBot's
+  `/connect` uses the site (PR 3), so nobody makes a code for a command that
+  doesn't exist yet. The bot API works either way.
+- A code dies when its maker's group changes (an account joins or leaves,
+  or the main changes), so it can't land in a different person.
 
 **Consequences.**
 

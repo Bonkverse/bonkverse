@@ -213,6 +213,10 @@ TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "")
 # bonk.io, for this many days after it last proved itself on that browser
 # (password or room code). accounts/devices.py, ADR 0025.
 ONE_CLICK_SIGN_IN_DAYS = int(os.getenv("ONE_CLICK_SIGN_IN_DAYS", "30"))
+# Settings' Discord card (accounts/discord_link.py, ADR 0028). Off until
+# BonxBot's /connect uses the site's links (RFC-0003 phase 7, PR 3); the bot
+# API works either way.
+DISCORD_CONNECT_ENABLED = os.getenv("DISCORD_CONNECT_ENABLED", "") == "1"
 
 # Room-code sign-in (experimental, ADR 0026): the room service (roombot/)
 # hosts a bonk.io room where the person types a code shown on Bonkverse. Off
