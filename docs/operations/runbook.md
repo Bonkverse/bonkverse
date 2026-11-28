@@ -135,6 +135,32 @@ Rolling back past this deploy brings friend requests back, but not what step 1
 took away: those accounts stay out of their groups and signed out, and claims
 the migration refused stay refused.
 
+## Importing BonxBot's Discord links (once, RFC-0003 phase 7)
+
+Brings BonxBot's `discord_bonk_accounts` onto the site as groups and Discord
+links (`accounts/discord_import.py`, ADR 0028). It only reads BonxBot's
+database. Links never go into a site account its owner proved on the site
+(password or room code); those, and anything else left alone, are listed in
+the admin under **Discord import conflicts**. The person can always fix theirs
+with `/connect`.
+
+1. On Railway, open BonxBot's database service → **Variables**, copy its
+   public connection URL (`DATABASE_PUBLIC_URL`), and add it to the
+   `bonkverse` service as `BONXBOT_DATABASE_URL`. Never paste it into chat or
+   a file.
+2. In a `railway ssh` shell on `bonkverse`:
+   `python manage.py import_bonxbot_links --dry-run`. It prints counts only:
+   Discord users, linked, accounts made and grouped, and each kind of link
+   left alone (`left_alone_needs_connect`, `left_alone_other_discord`,
+   `left_alone_staff_account`, `left_alone_invalid_name`).
+3. If the counts look right: `python manage.py import_bonxbot_links`. Safe to
+   run again (linked Discord users are skipped).
+4. Delete `BONXBOT_DATABASE_URL` from `bonkverse`.
+
+Run it after the BonxBot switch-over PR is merged but before turning on
+`DISCORD_CONNECT_ENABLED`, so BonxBot's links are already there when people
+start using the site's.
+
 ## Rotating the Redis password
 
 Railway's **Regenerate** button (Redis → Database → Config) is the supported way.

@@ -114,6 +114,7 @@ accounts/
   used_here.py          # add accounts used on this browser to your group
   link_claims.py        # what claims share: per-name limit, name checks, ClaimProblem
   discord_link.py       # the Discord link: /connect codes, whois, switch (ADR 0028)
+  discord_import.py     # once: BonxBot's links into groups (import_bonxbot_links)
   retire_friend_requests.py  # one-off: take back what friend requests gave (ADR 0024)
   tasks.py              # end_other_sessions
   context_processors.py # viewer_accounts: the header's account switcher
@@ -137,6 +138,7 @@ accounts/
 | `AccountGroup` | `accounts_accountgroup` | A person's bonk.io accounts: `main`, `show_on_profiles` ("Also plays as…"), and `BonkUser.account_group` / `joined_group_at` on each member. Never one member (groups.py deletes it) |
 | `LinkClaim` | `accounts_linkclaim` | A sign-in claim, now always a room code (`method="room"`; `"friend"` rows are history): `name`/`name_key`, `purpose` (sign_in/add), `requested_by`, `status`, `started_at`/`expires_at`, `bonk_name`/`bonk_level` when proven, `room_id`, `wrong_codes` |
 | `DiscordLink` | `accounts_discordlink` | A person's Discord account (ADR 0028): `discord_user_id` (unique), `discord_name`, `account` (the anchor, the main when linked; the person is its group), `active` (which account Discord actions use; unset = the main), `source` (connect/import). One per person |
+| `DiscordImportConflict` | `accounts_discordimportconflict` | A BonxBot link the import left alone (ADR 0028): `discord_user_id`, `bonk_username`, `reason` (needs_connect, other_discord, staff_account, invalid_name), `site_account`, `resolved_at` (admin action "Mark resolved") |
 | `DiscordConnectCode` | `accounts_discordconnectcode` | A one-time `/connect` code: `account`, `code_hash` (HMAC), `expires_at` (10 min), `used_at` |
 | `TrustedDevice` | `accounts_trusteddevice` | A browser where the group's main signed in: `group`, `device_hash` (SHA-256 of the `bv_device` cookie), `label`, `created_at`, `last_used_at` |
 | `UserEvent` | `skins_userevent` | The event log: one row per thing a person (or the site for them) did. Written only by `log_event`. Moved from `skins` in 5.6c, no data moved (`accounts.0003`, `skins.0035`) |
