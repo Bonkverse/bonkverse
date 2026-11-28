@@ -304,7 +304,7 @@ def test_a_password_sign_in_takes_an_imported_account_out_of_its_group(client, m
 
     claimed.refresh_from_db()
     assert claimed.account_group_id is None
-    assert not DiscordLink.objects.filter(account_id__in=groups.member_ids(claimed)).exists()
+    assert not DiscordLink.objects.filter(source=DiscordLink.IMPORT).exists()
 
 
 def test_a_link_on_someone_proven_during_the_run_is_swept(monkeypatch):

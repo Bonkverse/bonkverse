@@ -115,8 +115,7 @@ class BonxBotDB:
     def read_only(self) -> "BonxBotDB":
         """Refuse writes on this connection from now on (the link import only
         reads)."""
-        with self._conn.cursor() as cur:
-            cur.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        self._conn.set_session(readonly=True, autocommit=True)
         return self
 
     def links(self) -> list[BotLink]:
