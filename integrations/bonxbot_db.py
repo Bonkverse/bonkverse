@@ -38,6 +38,16 @@ class BotSkin:
     final_url: str | None = None  # where BonkLeagues redirected; may carry the code
 
 
+@dataclass(frozen=True)
+class BotLink:
+    """One row of BonxBot's discord_bonk_accounts: a Discord user's bonk.io
+    account, linked by friend request or brought over from LevelBot."""
+
+    discord_user_id: int
+    bonk_username: str
+    is_main: bool
+
+
 class BonxBotDB:
     def __init__(self, database_url: str):
         self._conn = psycopg2.connect(database_url)
@@ -101,3 +111,16 @@ class BonxBotDB:
                 """,
                 (error, bot_skin_id),
             )
+
+    def links(self) -> list[BotLink]:
+        """Every Discord↔bonk.io link BonxBot holds, by Discord user, oldest
+        first (read only; RFC-0003 phase 7 import)."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT discord_user_id, bonk_username, is_main FROM discord_bonk_accounts"
+                " ORDER BY discord_user_id, created_at NULLS LAST, bonk_username"
+            )
+            return [
+                BotLink(discord_user_id=int(row[0]), bonk_username=row[1], is_main=bool(row[2]))
+                for row in cur.fetchall()
+            ]

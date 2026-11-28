@@ -52,6 +52,18 @@ source of links, so Discord needs a way in that proves the person.
 - A code dies when its maker's group changes (an account joins or leaves,
   or the main changes), so it can't land in a different person.
 
+**The import (phase 7, PR 2).** `manage.py import_bonxbot_links`
+(`accounts/discord_import.py`) reads BonxBot's `discord_bonk_accounts` once.
+For each Discord user not already linked on the site: names new to the site
+get a site account (as BonxBot's collect does); the usable ones join one
+group under BonxBot's main (else the oldest) and are linked
+(`source=import`). Left alone and recorded for staff
+(`DiscordImportConflict`, admin): an account its owner proved on the site,
+or whose person has a proven account (`needs_connect`); a person linked to
+another Discord user (`other_discord`); a staff or admin account; a name
+bonk.io can't have. `--dry-run` runs it all inside a transaction and rolls
+back. Only the listed accounts move: other members of their old groups stay.
+
 **Consequences.**
 
 - BonxBot's existing links come over in PR 2 (import, owner: "fully", as

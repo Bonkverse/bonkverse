@@ -5,7 +5,7 @@ The admin site's login (through bonk.io) is set up in skins/admin.py.
 
 from django.contrib import admin
 
-from .models import DiscordLink, BonkUser
+from .models import BonkUser, DiscordImportConflict, DiscordLink
 
 
 @admin.register(BonkUser)
@@ -44,3 +44,24 @@ class DiscordLinkAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+@admin.register(DiscordImportConflict)
+class DiscordImportConflictAdmin(admin.ModelAdmin):
+    """BonxBot links the import left alone (discord_import.py, ADR 0028). The
+    person can fix it themselves with /connect; staff mark it resolved."""
+
+    list_display = ("bonk_username", "discord_user_id", "reason", "site_account", "resolved_at")
+    list_filter = ("reason", ("resolved_at", admin.EmptyFieldListFilter))
+    search_fields = ("bonk_username", "discord_user_id")
+    readonly_fields = ("discord_user_id", "bonk_username", "reason", "site_account", "created_at")
+    actions = ["mark_resolved"]
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.action(description="Mark resolved")
+    def mark_resolved(self, request, queryset):
+        from django.utils import timezone
+
+        queryset.filter(resolved_at__isnull=True).update(resolved_at=timezone.now())

@@ -443,3 +443,39 @@ class DiscordConnectCode(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     used_at = models.DateTimeField(null=True, blank=True)
+
+
+class DiscordImportConflict(models.Model):
+    """A BonxBot link the import left alone, for staff to look at
+    (accounts/discord_import.py, ADR 0028). The person can always fix it
+    themselves with /connect from the site's Settings."""
+
+    NEEDS_CONNECT = "needs_connect"  # its owner proved it on the site
+    OTHER_DISCORD = "other_discord"  # the site links it to another Discord user
+    STAFF_ACCOUNT = "staff_account"  # a staff or admin site account
+    INVALID_NAME = "invalid_name"  # not a bonk.io username
+    REASONS = [
+        (NEEDS_CONNECT, "Proven on the site: needs /connect"),
+        (OTHER_DISCORD, "Linked to another Discord user on the site"),
+        (STAFF_ACCOUNT, "Staff or admin site account"),
+        (INVALID_NAME, "Not a bonk.io username"),
+    ]
+
+    discord_user_id = models.BigIntegerField()
+    bonk_username = models.CharField(max_length=64)
+    reason = models.CharField(max_length=20, choices=REASONS)
+    site_account = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["discord_user_id", "bonk_username"], name="one_conflict_per_bot_link"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.bonk_username} ({self.get_reason_display()})"
