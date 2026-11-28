@@ -41,7 +41,7 @@ from core.bonk.levels import level_for_xp
 
 from . import devices, known_accounts
 from .events import log_event
-from .models import AccountGroup, BonkAccountLink, BonkUser, DiscordLink
+from .models import AccountGroup, BonkAccountLink, BonkUser, DiscordConnectCode, DiscordLink
 from .signals import account_joined_group
 
 logger = logging.getLogger(__name__)
@@ -465,7 +465,10 @@ def join(owner: BonkUser, account: BonkUser) -> AccountGroup:
     # One Discord account per person: if the group has one, the joining
     # account's own (from when it was alone) ends; otherwise the group takes it.
     if DiscordLink.objects.filter(account_id__in=others).exists():
-        DiscordLink.objects.filter(account=account).delete()
+        if DiscordLink.objects.filter(account=account).delete()[0]:
+            log_event(account, "discord_disconnected", via="joined_group")
+    # Codes made on either side would now land in a different person.
+    _forget_discord_codes([account.pk, *others])
     account_joined_group.send(sender=BonkUser, account=account, group=group, others=others)
     log_event(owner, "account_group_joined", account_id=account.pk, group_id=group.pk)
     logger.info("account joined a group | group=%s | account=%s", group.pk, account.pk)
@@ -524,7 +527,15 @@ def make_main(request, account_id: int) -> None:
     if not _main_here(request, group):
         raise NotAllowed("Sign in to the current main account on this browser first.")
     AccountGroup.objects.filter(pk=group.pk).update(main=account)
+    _forget_discord_codes(member_ids(current))
     log_event(current, "account_group_main_changed", account_id=account.pk, group_id=group.pk)
+
+
+def _forget_discord_codes(account_ids) -> None:
+    """Unused Discord /connect codes made by these accounts stop working when
+    their group changes, so a code can't land in a different person
+    (discord_link.py, ADR 0028)."""
+    DiscordConnectCode.objects.filter(account_id__in=list(account_ids)).delete()
 
 
 def take_out(account: BonkUser) -> None:
@@ -547,6 +558,7 @@ def _leave(account: BonkUser) -> None:
     """Take a (locked) account out of its group: a new main if it was the
     main, and the group deleted when one member would be left."""
     group = AccountGroup.objects.select_for_update().get(pk=account.account_group_id)
+    before = list(BonkUser.objects.filter(account_group=group).values_list("pk", flat=True))
     account.account_group = None
     account.joined_group_at = None
     account.save(update_fields=["account_group", "joined_group_at"])
@@ -554,6 +566,10 @@ def _leave(account: BonkUser) -> None:
     # side is the person now, so it ends (they /connect again, ADR 0028).
     if DiscordLink.objects.filter(account=account).delete()[0]:
         log_event(account, "discord_disconnected", via="left_group")
+    # A link that used this account for Discord actions goes back to the main.
+    DiscordLink.objects.filter(active=account).update(active=None)
+    # Codes made in this group would now land in a different person.
+    _forget_discord_codes(before)
     rest = list(BonkUser.objects.filter(account_group=group).order_by("joined_group_at", "pk"))
     if len(rest) <= 1:
         BonkUser.objects.filter(account_group=group).update(

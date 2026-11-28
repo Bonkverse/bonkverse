@@ -58,6 +58,8 @@ Used by login, friend sync and wearing skins (`integrations/bonk_api.py`,
 
 | `TURNSTILE_SITE_KEY` | `0x4AAAAAAGP08z9bSQTcL_Xu` (public; it's in the page) |
 | `TURNSTILE_SECRET_KEY` | empty = the "not a bot" check on bonk.io logins is off. Secret: set it in Railway only |
+| `ONE_CLICK_SIGN_IN_DAYS` | `30` days a browser signs an account back in with one click after its last password or room-code proof (ADR 0025) |
+| `DISCORD_CONNECT_ENABLED` | empty = Settings' Discord card ("Get a code for /connect") is hidden. Set `1` when BonxBot's `/connect` uses the site (ADR 0028) |
 
 The `BONK_LOGIN_*` guards and the Turnstile check are explained in
 [bonk/login-rate-limit.md](../bonk/login-rate-limit.md#what-bonkverse-does-about-it).

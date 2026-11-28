@@ -29,6 +29,7 @@ BOB = 222222222222222222
 @pytest.fixture(autouse=True)
 def _bot_token(settings):
     settings.BONXBOT_API_TOKEN = TOKEN
+    settings.DISCORD_CONNECT_ENABLED = True
 
 
 def _account(name, bonk_id):
@@ -122,10 +123,14 @@ def test_a_new_code_cancels_the_last(client, person):
 
 
 def test_codes_are_stored_hashed(client, person):
+    from accounts import discord_link
+
     code = _code(client)
 
-    stored = DiscordConnectCode.objects.get().code_hash
-    assert code.replace("-", "") not in stored
+    row = DiscordConnectCode.objects.values().get()
+    assert row["code_hash"] == discord_link._hash(code)
+    plain = code.replace("-", "")
+    assert not any(plain in str(value).upper() for value in row.values())
 
 
 def test_lowercase_and_spaces_are_fine(client, person):
@@ -382,3 +387,62 @@ def test_old_codes_are_cleaned_up(client, person):
     _code(client)
 
     assert not DiscordConnectCode.objects.filter(pk=stale.pk).exists()
+
+
+# ── Review of ff21025 ───────────────────────────────────────────────────
+
+
+def test_the_card_is_hidden_until_bonxbot_uses_it(client, person, settings):
+    settings.DISCORD_CONNECT_ENABLED = False
+
+    page = client.get("/settings/profile/").content.decode()
+    client.post("/accounts/discord/code/", {"next": "/settings/profile/"})
+
+    assert 'id="discord"' not in page
+    assert not DiscordConnectCode.objects.exists()
+
+
+def test_a_code_dies_when_its_maker_joins_another_group(client, person):
+    """It would otherwise link the holder's Discord to the other person."""
+    main, alt = person
+    code = _code(client)
+    other_main = _account("OtherMain", 40)
+
+    groups.join(other_main, main)
+
+    assert _connect(client, ALICE, code).json()["error"] == "invalid_code"
+
+
+def test_a_code_dies_when_the_main_changes(client, person):
+    main, alt = person
+    code = _code(client)
+
+    client.post("/accounts/main/", {"account": alt.pk})
+
+    assert _connect(client, ALICE, code).json()["error"] == "invalid_code"
+
+
+def test_an_active_account_that_leaves_is_cleared(client, person):
+    main, alt = person
+    _connect(client, ALICE, _code(client))
+    DiscordLink.objects.update(active=alt)
+
+    groups.take_out(alt)
+    groups.join(main, alt)
+
+    assert DiscordLink.objects.get().active is None
+
+
+def test_a_discord_account_taken_by_someone_else_leaves_a_trail(client, person):
+    from accounts.models import UserEvent
+
+    main, _ = person
+    _connect(client, ALICE, _code(client))
+    other = _account("Other", 7)
+    _signed_in_as_main(client, other)
+
+    _connect(client, ALICE, _code(client))
+
+    assert UserEvent.objects.filter(
+        user=main, event_type="discord_disconnected", metadata__via="linked_elsewhere"
+    ).exists()

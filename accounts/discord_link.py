@@ -75,15 +75,22 @@ def make_code(request) -> NewCode:
     Raises:
         groups.NotAllowed: the main isn't signed in here by its own proof.
     """
+    if not settings.DISCORD_CONNECT_ENABLED:
+        raise groups.NotAllowed("Linking Discord isn't open yet.")
     if not groups.main_signed_in_here(request):
         raise groups.NotAllowed("Sign in to your main account on this browser first.")
     anchor = _main_of(request.user)
-    # The person's earlier codes stop working; everyone's spent ones go.
-    DiscordConnectCode.objects.filter(account_id__in=groups.member_ids(anchor)).delete()
-    DiscordConnectCode.objects.filter(expires_at__lt=timezone.now()).delete()
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
     expires_at = timezone.now() + timedelta(minutes=CODE_MINUTES)
-    DiscordConnectCode.objects.create(account=anchor, code_hash=_hash(code), expires_at=expires_at)
+    with transaction.atomic():
+        # Same lock as connect(): one code per person at a time.
+        BonkUser.objects.select_for_update().get(pk=anchor.pk)
+        # The person's earlier codes stop working; everyone's spent ones go.
+        DiscordConnectCode.objects.filter(account_id__in=groups.member_ids(anchor)).delete()
+        DiscordConnectCode.objects.filter(expires_at__lt=timezone.now()).delete()
+        DiscordConnectCode.objects.create(
+            account=anchor, code_hash=_hash(code), expires_at=expires_at
+        )
     log_event(anchor, "discord_code_made")
     return NewCode(code=f"{code[:4]}-{code[4:]}", expires_at=expires_at)
 
@@ -110,7 +117,7 @@ def connect(discord_user_id: int, code: str, discord_name: str = "") -> DiscordL
     now = timezone.now()
     with transaction.atomic():
         found = (
-            DiscordConnectCode.objects.select_for_update()
+            DiscordConnectCode.objects.select_for_update(of=("self",))
             .select_related("account")
             .filter(code_hash=_hash(code))
             .first()
@@ -131,7 +138,11 @@ def connect(discord_user_id: int, code: str, discord_name: str = "") -> DiscordL
             .values_list("discord_user_id", flat=True)
         )
         DiscordLink.objects.filter(account_id__in=groups.member_ids(anchor)).delete()
-        DiscordLink.objects.filter(discord_user_id=discord_user_id).delete()
+        moved_from = DiscordLink.objects.filter(discord_user_id=discord_user_id).first()
+        if moved_from is not None:
+            # This Discord account was someone else's: a trail for them.
+            log_event(moved_from.account, "discord_disconnected", via="linked_elsewhere")
+            moved_from.delete()
         try:
             link = DiscordLink.objects.create(
                 discord_user_id=discord_user_id,
@@ -269,9 +280,12 @@ def disconnect_here(request) -> None:
 # ── Settings ──────────────────────────────────────────────────────────
 
 
-def settings_card(request) -> dict:
+def settings_card(request) -> dict | None:
     """What Settings shows: the linked Discord account, whether this
-    browser may change it, and a code made a moment ago (shown once)."""
+    browser may change it, and a code made a moment ago (shown once). None
+    while the card is off (settings.DISCORD_CONNECT_ENABLED)."""
+    if not settings.DISCORD_CONNECT_ENABLED:
+        return None
     link = link_for(request.user)
     # Shown once, and only while it still works.
     fresh = request.session.pop(FRESH_CODE_KEY, None) or {}
