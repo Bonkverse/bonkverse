@@ -320,15 +320,17 @@ def test_the_main_leaving_ends_the_link(client, person):
     assert not DiscordLink.objects.exists()
 
 
-def test_a_new_main_keeps_the_link(client, person):
+def test_a_new_main_takes_the_link_and_keeps_it_when_the_old_one_goes(client, person):
     main, alt = person
     _connect(client, ALICE, _code(client))
-    main.account_group.main = alt
-    main.account_group.save()
 
+    client.post("/accounts/main/", {"account": alt.pk})
+    groups.take_out(main)
+
+    link = DiscordLink.objects.get()
+    assert link.account == alt
     data = client.get(f"/api/bot/discord/{ALICE}/?viewer={ALICE}", **AUTH).json()["data"]
-
-    assert data["main"] == "AliceAlt" and sorted(data["accounts"]) == ["AliceAlt", "AliceMain"]
+    assert data["main"] == "AliceAlt"
 
 
 def test_joining_a_linked_group_drops_the_newcomers_own_link(client, person):
@@ -446,3 +448,25 @@ def test_a_discord_account_taken_by_someone_else_leaves_a_trail(client, person):
     assert UserEvent.objects.filter(
         user=main, event_type="discord_disconnected", metadata__via="linked_elsewhere"
     ).exists()
+
+
+# ── Review of 03cb4f0 ───────────────────────────────────────────────────
+
+
+def test_unlinking_cancels_a_code_still_out(client, person):
+    _connect(client, ALICE, _code(client))
+    spare = _code(client)  # made, never used
+
+    client.post("/accounts/discord/disconnect/", {"next": "/settings/profile/"})
+
+    assert _connect(client, BOB, spare).json()["error"] == "invalid_code"
+
+
+def test_relinking_the_same_discord_account_keeps_which_account_it_uses(client, person):
+    main, alt = person
+    _connect(client, ALICE, _code(client))
+    DiscordLink.objects.update(active=alt)
+
+    _connect(client, ALICE, _code(client))
+
+    assert DiscordLink.objects.get().active == alt

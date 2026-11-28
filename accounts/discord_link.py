@@ -115,29 +115,35 @@ def connect(discord_user_id: int, code: str, discord_name: str = "") -> DiscordL
     if len(_normalize(code)) != CODE_LENGTH:
         raise LinkProblem("invalid_code", "That isn't a Bonkverse code.")
     now = timezone.now()
+    # Who made it, read without a lock. Locks are always taken person first,
+    # then their codes (as make_code and groups.py do), so none can deadlock.
+    peek = (
+        DiscordConnectCode.objects.select_related("account").filter(code_hash=_hash(code)).first()
+    )
+    if peek is None:
+        raise LinkProblem("invalid_code", "That code doesn't work. Get a new one in Settings.")
     with transaction.atomic():
-        found = (
-            DiscordConnectCode.objects.select_for_update(of=("self",))
-            .select_related("account")
-            .filter(code_hash=_hash(code))
-            .first()
-        )
+        anchor = _main_of(peek.account)
+        BonkUser.objects.select_for_update().get(pk=anchor.pk)
+        found = DiscordConnectCode.objects.select_for_update().filter(pk=peek.pk).first()
         if found is None or found.used_at is not None:
             raise LinkProblem("invalid_code", "That code doesn't work. Get a new one in Settings.")
         if found.expires_at <= now:
             raise LinkProblem("code_expired", "That code has expired. Get a new one in Settings.")
         found.used_at = now
         found.save(update_fields=["used_at"])
-        anchor = _main_of(found.account)
-        # Lock the person (their main), so two /connects for them queue up.
-        BonkUser.objects.select_for_update().get(pk=anchor.pk)
+        person_ids = groups.member_ids(anchor)
         # One per person, one person per Discord account.
-        replaced = list(
-            DiscordLink.objects.filter(account_id__in=groups.member_ids(anchor))
-            .exclude(discord_user_id=discord_user_id)
-            .values_list("discord_user_id", flat=True)
+        existing = list(DiscordLink.objects.filter(account_id__in=person_ids))
+        replaced = [
+            link.discord_user_id for link in existing if link.discord_user_id != discord_user_id
+        ]
+        # Re-linking the same Discord account keeps which account it uses.
+        kept_active = next(
+            (link.active_id for link in existing if link.discord_user_id == discord_user_id),
+            None,
         )
-        DiscordLink.objects.filter(account_id__in=groups.member_ids(anchor)).delete()
+        DiscordLink.objects.filter(account_id__in=person_ids).delete()
         moved_from = DiscordLink.objects.filter(discord_user_id=discord_user_id).first()
         if moved_from is not None:
             # This Discord account was someone else's: a trail for them.
@@ -148,6 +154,7 @@ def connect(discord_user_id: int, code: str, discord_name: str = "") -> DiscordL
                 discord_user_id=discord_user_id,
                 discord_name=(discord_name or "")[:NAME_MAX],
                 account=anchor,
+                active_id=kept_active if kept_active in person_ids else None,
                 source=DiscordLink.CONNECT,
             )
         except IntegrityError as error:  # two /connects for one Discord account at once
@@ -259,6 +266,7 @@ def disconnect(discord_user_id: int) -> bool:
     if link is None:
         return False
     link.delete()
+    DiscordConnectCode.objects.filter(account_id__in=groups.member_ids(link.account)).delete()
     log_event(link.account, "discord_disconnected", via="discord")
     return True
 
@@ -273,6 +281,8 @@ def disconnect_here(request) -> None:
         raise groups.NotAllowed("Sign in to your main account on this browser first.")
     ids = groups.member_ids(request.user)
     deleted, _ = DiscordLink.objects.filter(account_id__in=ids).delete()
+    # A code still out couldn't link it again right after.
+    DiscordConnectCode.objects.filter(account_id__in=ids).delete()
     if deleted:
         log_event(request.user, "discord_disconnected", via="site")
 
