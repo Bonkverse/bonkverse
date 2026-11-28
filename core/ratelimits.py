@@ -165,3 +165,22 @@ def ratelimited_view(request, exception):
     """settings.RATELIMIT_VIEW: the same 429 for views still on the old @ratelimit decorator."""
     logger.info("rate limited (legacy decorator): path=%s", request.path)
     return too_many_requests(request)
+
+
+def hit(request, tier: str, *, group: str, key: str) -> int | None:
+    """Count one use of `tier` for `key` outside a decorated view (BonxBot's
+    /equip counts against the same per-account wear limits as the site).
+    Same counters as `limit(..., key="user_or_ip", group=group)` when `key`
+    is the account's id. Returns seconds to wait if over the limit, else None.
+    """
+    usage = get_usage(
+        request,
+        group=f"{group}:{tier}",
+        key=lambda _group, _request: key,
+        rate=_rate_for(tier),
+        increment=True,
+    )
+    if usage is not None and usage["should_limit"]:
+        logger.info("rate limited: tier=%s view=%s", tier, group)
+        return _seconds_left(usage) or 1
+    return None

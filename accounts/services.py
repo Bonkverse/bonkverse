@@ -31,7 +31,8 @@
   for Settings; for BonxBot's API `connect_discord(discord_id, code, name)`,
   `discord_whois(discord_id, viewer_discord_id=...)`,
   `discord_whois_account(username)`, `switch_discord_account(discord_id,
-  username)`, `disconnect_discord(discord_id)`, raising `DiscordLinkProblem`.
+  username)`, `disconnect_discord(discord_id)`, raising `DiscordLinkProblem`;
+  `discord_account(discord_id)`, the account Discord actions use (/equip).
 
 The in-page login on wear (skins/views/wear.py) uses the first two; it only
 refreshes the bonk.io token for a player who is already signed in.
@@ -52,6 +53,7 @@ from .bonk_tokens import Paused as TokensPaused
 from .bonk_tokens import ReconnectNeeded
 from .bonk_tokens import Unavailable as TokensUnavailable
 from .bonk_tokens import active_link
+from .bonk_tokens import link_for_account as bonk_link_for_account
 from .bonk_tokens import connection as bonk_connection
 from .bonk_tokens import disconnect as disconnect_bonk
 from .bonk_tokens import usable_token as usable_bonk_token
@@ -61,6 +63,7 @@ from .used_here import rows as used_here_rows
 # Discord link (RFC-0003 phase 7, ADR 0028): Settings and BonxBot's API.
 from .discord_link import LinkProblem as DiscordLinkProblem
 from .discord_link import connect as connect_discord
+from .discord_link import discord_account
 from .discord_link import disconnect as disconnect_discord
 from .discord_link import settings_card as discord_settings
 from .discord_link import switch as switch_discord_account
@@ -97,6 +100,8 @@ __all__ = [
     "ProtectedSiteAccount",
     "DiscordLinkProblem",
     "connect_discord",
+    "discord_account",
+    "bonk_link_for_account",
     "disconnect_discord",
     "discord_settings",
     "switch_discord_account",

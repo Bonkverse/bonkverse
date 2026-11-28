@@ -106,6 +106,17 @@ def active_link(request) -> BonkAccountLink | None:
     return links.order_by("-updated_at").first()
 
 
+def link_for_account(user) -> BonkAccountLink | None:
+    """The link to wear on for `user` without a browser (BonxBot's /equip):
+    its most recently used active link. None when it has none."""
+    return (
+        BonkAccountLink.objects.select_related("bonk_player")
+        .filter(user=user, active=True)
+        .order_by("-updated_at")
+        .first()
+    )
+
+
 def usable_token(link: BonkAccountLink, *, force_refresh: bool = False) -> str:
     """A bonk.io session token for `link` that bonk.io should accept.
 

@@ -30,7 +30,12 @@ source of links, so Discord needs a way in that proves the person.
   Locks are taken person first, then codes, everywhere.
 - **What Discord may do:** `/whois`, `/switch` (which of the person's
   accounts Discord actions use, `DiscordLink.active`, the main by default),
-  unlink Discord, and `/equip` (next PR). **Changing the main or removing
+  unlink Discord, and `/equip`: wear a Bonkverse skin on that account with
+  its stored bonk.io token (`POST discord/<id>/equip/`, added in the next
+  PR). It runs the site's own wear code (`skins/wearing.py`: one wear at a
+  time per account, one token refresh) and counts against the same
+  per-account `wear_burst` / `wear` limits; an account not connected for
+  Wear answers `not_connected` (connect it on the site). **Changing the main or removing
   accounts stays on the site** (owner), where the main must be signed in;
   BonxBot's `/setmain` and `/unlink` will point there.
 - **`/whois` follows "Also plays as…"** (owner): the person sees all their
@@ -40,7 +45,7 @@ source of links, so Discord needs a way in that proves the person.
   otherwise looks exactly like "not linked".
 - **The bot API** (`/api/bot/discord/…`, BonxBot's token): `connect/`,
   `<id>/?viewer=<id>`, `by-account/<name>/`, `<id>/switch/`,
-  `<id>/disconnect/`.
+  `<id>/disconnect/`, `<id>/equip/`.
 - **Staff** see and can remove links in the admin; nobody adds them there.
 - **The Settings card is off** (`DISCORD_CONNECT_ENABLED`) until BonxBot's
   `/connect` uses the site (PR 3), so nobody makes a code for a command that

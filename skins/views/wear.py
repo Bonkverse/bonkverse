@@ -35,7 +35,7 @@ Spam protection (incident 2026-11-09): bonk.io limits the server's single
 outbound IP, so one player's click-spam paused wearing for everyone. Three
 layers keep one account from spending that shared budget, all in Redis so
 every gunicorn worker sees them:
-1. One wear in flight per account (`_wear_lock`): double-clicks and parallel
+1. One wear in flight per account (`skins.wearing._wear_lock`): double-clicks and parallel
    tabs get 429 wear_in_progress instead of a second bonk.io call.
 2. Per-account rate tiers "wear_burst" and "wear" (settings.RATE_LIMITS),
    shared by both wear endpoints.
@@ -46,9 +46,7 @@ every gunicorn worker sees them:
 
 import logging
 import math
-from contextlib import contextmanager
 
-from django.core.cache import cache
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_POST
@@ -61,27 +59,23 @@ from integrations.bonk_api import (
     AVATAR_UPDATE_SCRIPT,
     BonkAvatarUpdateResult,
     BonkError,
-    get_client,
     rate_limit_cooldowns,
 )
 
 from accounts.services import (
-    ReconnectNeeded,
-    TokensPaused,
-    TokensUnavailable,
     active_link,
     attempt_login,
     bot_check_site_key,
     connect_from_wear,
     login_failure_message,
     sign_in,
-    usable_bonk_token,
 )
 from core.auth_guards import api_login_required
 from players.services import WornSkinSource, forget_user_skin, record_worn_skin
 
 from accounts.services import log_event
 from skins.models import Skin
+from skins import wearing
 
 logger = logging.getLogger(__name__)
 
@@ -105,43 +99,10 @@ _LOGIN_PAUSE_MESSAGE = (
     "bonk.io has paused Bonkverse for everyone, so this isn't your fault. Try again in {wait}."
 )
 
-# Both wear endpoints share one per-account counter.
-_WEAR_GROUP = "skins.wear"
+# Both wear endpoints (and BonxBot's /equip) share one per-account counter.
+_WEAR_GROUP = wearing.RATE_GROUP
 
-# Longest a wear can hold its account's lock: longer than the bonk.io
-# (connect + read) timeout, so a stuck call can't lock an account for good.
-_WEAR_LOCK_SECONDS = 15
 _IN_PROGRESS_MESSAGE = "Still applying your last skin. Give it a second."
-
-
-@contextmanager
-def _wear_lock(user_id):
-    """Hold this account's one-wear-at-a-time lock.
-
-    Yields True if this request holds the lock (or the cache is down, in which
-    case we let the wear through rather than block everyone), False if another
-    wear for the account is still waiting on bonk.io.
-
-    cache.add is atomic (Redis SET NX): of several requests arriving in the
-    same instant, exactly one gets True. A plain "read, then write" check is
-    what let bursts through before.
-    """
-    key = f"wear:inflight:{user_id}"
-    try:
-        added = cache.add(key, 1, timeout=_WEAR_LOCK_SECONDS)
-    except Exception:
-        added = None
-    if added is False:
-        yield False
-        return
-    try:
-        yield True
-    finally:
-        if added:
-            try:
-                cache.delete(key)
-            except Exception:
-                pass
 
 
 def retry_after_for(script: str) -> int | None:
@@ -198,64 +159,38 @@ def _paused_response(request, seconds: int) -> JsonResponse:
     return response
 
 
-def _token_for(request, link, *, force_refresh=False) -> tuple[str | None, JsonResponse | None]:
-    """A usable bonk.io token for `link` from the token broker, or the reply
-    to send instead (popup, pause, or bonk.io unreachable)."""
-    try:
-        return usable_bonk_token(link, force_refresh=force_refresh), None
-    except ReconnectNeeded:
-        return None, _reconnect_response()
-    except TokensPaused as paused:
-        return None, _paused_response(request, paused.seconds)
-    except TokensUnavailable:
+def _refusal_response(request, refusal: wearing.Refusal) -> JsonResponse:
+    """The JSON reply for a wear that didn't happen (the module's contract)."""
+    if refusal.kind == wearing.RECONNECT:
+        return _reconnect_response()
+    if refusal.kind == wearing.IN_PROGRESS:
+        return JsonResponse(
+            {"ok": False, "error": "wear_in_progress", "message": _IN_PROGRESS_MESSAGE},
+            status=429,
+        )
+    if refusal.kind == wearing.PAUSED:
+        return _paused_response(request, refusal.seconds)
+    if refusal.kind == wearing.UNAVAILABLE:
         status, message = _WEAR_FAILURES[BonkError.UNAVAILABLE]
-        return None, JsonResponse(
+        return JsonResponse(
             {"ok": False, "error": BonkError.UNAVAILABLE, "message": message}, status=status
         )
+    return _update_failed_response(request, refusal.result)
 
 
 def _wear(request, skin_code: str) -> tuple[AvatarSlot | None, JsonResponse | None]:
-    """Send `skin_code` to the bonk.io account this browser acts as.
-
-    The token comes from the token broker (accounts/bonk_tokens.py), which
-    refreshes an expired one with the remember-me token when the player has
-    one. If bonk.io refuses a token before its expiry ("token"), it's
-    refreshed once and the wear tried again; never more.
-
-    Returns the slot used, and an error response if bonk.io didn't apply it.
-    """
+    """Send `skin_code` to the bonk.io account this browser acts as
+    (skins/wearing.py does the work). Returns the slot used, and an error
+    response if bonk.io didn't apply it."""
     link = active_link(request)
     if link is None:
         return None, _reconnect_response()
     slot = AvatarSlot.choose(
         request.POST.get("slot"), link.active_slot or bonk_session(request).active_slot
     )
-    with _wear_lock(request.user.pk) as acquired:
-        if not acquired:
-            return slot, JsonResponse(
-                {"ok": False, "error": "wear_in_progress", "message": _IN_PROGRESS_MESSAGE},
-                status=429,
-            )
-        token, refusal = _token_for(request, link)
-        if refusal:
-            return slot, refusal
-        result = get_client().update_avatar(token, slot, skin_code)
-        if result.error == BonkError.TOKEN_REJECTED:
-            token, refusal = _token_for(request, link, force_refresh=True)
-            if refusal:
-                return slot, refusal
-            result = get_client().update_avatar(token, slot, skin_code)
-    if not result.ok:
-        # integrations/bonk_api.py logs bonk.io's refusal code.
-        return slot, _update_failed_response(request, result)
-    if link.active_slot is not None and slot.number == link.active_slot:
-        # Only the active slot is what the player wears in game. A failure
-        # here must not turn a skin bonk.io applied into an error reply.
-        try:
-            if record_worn_skin(link.bonk_player.bonk_id, skin_code, WornSkinSource.WEAR):
-                forget_user_skin(request.user)
-        except Exception:
-            logger.exception("could not record the worn skin after a wear")
+    refusal = wearing.wear(request.user, link, skin_code, slot)
+    if refusal:
+        return slot, _refusal_response(request, refusal)
     return slot, None
 
 

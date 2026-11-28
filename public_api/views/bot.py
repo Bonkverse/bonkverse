@@ -12,8 +12,13 @@ or decoding (integrations/map_decoder.py).
 Discord (RFC-0003 phase 7, ADR 0028): POST discord/connect/ {discord_user_id,
 code, discord_name}; GET discord/<id>/?viewer=<id> (/whois); GET
 discord/by-account/<username>/; POST discord/<id>/switch/ {username}; POST
-discord/<id>/disconnect/. Errors: invalid_discord_id 400, invalid_code 400,
-code_expired 410, try_again 409, not_linked 404, not_your_account 404.
+discord/<id>/disconnect/; POST discord/<id>/equip/ {skin_id, slot} (/equip: wear on
+the account Discord uses, skins/wearing.py). Errors: invalid_discord_id 400,
+invalid_code 400, code_expired 410, try_again 409, not_linked 404,
+not_your_account 404; equip: invalid_skin 400, skin_not_found 404,
+not_connected 409 (connect it for Wear on the site), wear_in_progress 429,
+rate_limited 429/503 (+ retry_after), avatar_too_big 422, unavailable 502,
+rejected 502.
 
 Errors: unauthorized 401, missing_query 400, invalid_username 400,
 skin_not_found 404, player_not_found 404, search_timeout 503, invalid_after 400,
@@ -24,6 +29,7 @@ the import codes (invalid_link 422, fetch_failed 502, render_failed 502, …).
 
 import functools
 import json
+import math
 
 from django.conf import settings
 from django.db import OperationalError
@@ -32,6 +38,8 @@ from django.views.decorators.csrf import csrf_exempt
 
 from accounts.services import (
     DiscordLinkProblem,
+    bonk_link_for_account,
+    discord_account,
     ProtectedSiteAccount,
     connect_discord,
     disconnect_discord,
@@ -41,14 +49,15 @@ from accounts.services import (
     site_account_for,
     switch_discord_account,
 )
-from core.bonk import BonkUsername, InvalidUsername
+from core.bonk import AvatarSlot, BonkUsername, InvalidUsername
 from core.bot_auth import bot_authorized
-from core.ratelimits import limit
+from core.ratelimits import hit, limit
+from integrations.bonk_api import AVATAR_UPDATE_SCRIPT, BonkError, rate_limit_cooldowns
 from integrations.map_decoder import DecodeError, decode_map_configured
 from skins.models import Skin
 from skins.selectors import best_matches, random_skin
 from skins.services import collect as collect_skin
-from skins.services import discord_id_or_none
+from skins.services import discord_id_or_none, wearing
 
 from .. import selectors
 from ..responses import fail, ok
@@ -372,3 +381,59 @@ def discord_disconnect(request, discord_user_id):
     if not disconnect_discord(discord_id):
         return fail("not_linked", 404)
     return ok({"disconnected": True})
+
+
+def _equip_refused(refusal, account) -> object:
+    """A /equip that didn't happen, as the bot API's error."""
+    if refusal.kind == wearing.RECONNECT or (
+        refusal.kind == wearing.BONK and refusal.result.error == BonkError.TOKEN_REJECTED
+    ):
+        return fail("not_connected", 409, account=account.username)
+    if refusal.kind == wearing.IN_PROGRESS:
+        return fail("wear_in_progress", 429)
+    if refusal.kind == wearing.PAUSED:
+        return fail("rate_limited", 503, retry_after=refusal.seconds)
+    if refusal.kind == wearing.UNAVAILABLE:
+        return fail("unavailable", 502)
+    error = refusal.result.error
+    if error == BonkError.AVATAR_TOO_BIG:
+        return fail("avatar_too_big", 422)
+    if error == BonkError.RATE_LIMITED:
+        wait = math.ceil(rate_limit_cooldowns.remaining(AVATAR_UPDATE_SCRIPT)) or None
+        return fail("rate_limited", 503, retry_after=wait)
+    if error == BonkError.UNAVAILABLE:
+        return fail("unavailable", 502)
+    return fail("rejected", 502)
+
+
+@bot_endpoint("POST")
+def discord_equip(request, discord_user_id):
+    """/equip: wear a Bonkverse skin on the account Discord uses (/switch's
+    choice, else the main), with its stored bonk.io token. Same per-account
+    limits and one-at-a-time lock as Wear on the site."""
+    discord_id = _discord_id(discord_user_id)
+    if discord_id is None:
+        return fail("invalid_discord_id", 400)
+    body = _json_body(request)
+    skin_id = body.get("skin_id")
+    if not isinstance(skin_id, int) or isinstance(skin_id, bool) or skin_id <= 0:
+        return fail("invalid_skin", 400)
+    account = discord_account(discord_id)
+    if account is None:
+        return fail("not_linked", 404)
+    skin = Skin.objects.filter(pk=skin_id).only("pk", "skin_code").first()
+    if skin is None or not skin.skin_code:
+        return fail("skin_not_found", 404)
+    for tier in wearing.RATE_TIERS:
+        wait = hit(request, tier, group=wearing.RATE_GROUP, key=str(account.pk))
+        if wait:
+            return fail("rate_limited", 429, retry_after=wait)
+    link = bonk_link_for_account(account)
+    if link is None:
+        return fail("not_connected", 409, account=account.username)
+    slot = AvatarSlot.choose(body.get("slot"), link.active_slot)
+    refusal = wearing.wear(account, link, skin.skin_code, slot)
+    if refusal:
+        return _equip_refused(refusal, account)
+    log_event(account, "skin_worn", skin=skin, source="discord")
+    return ok({"account": account.username, "slot": slot.number, "skin_id": skin.pk})

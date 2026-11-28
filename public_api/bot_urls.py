@@ -24,6 +24,7 @@ urlpatterns = [
     ),
     path("discord/<str:discord_user_id>/", views.discord_person, name="discord_person"),
     path("discord/<str:discord_user_id>/switch/", views.discord_switch, name="discord_switch"),
+    path("discord/<str:discord_user_id>/equip/", views.discord_equip, name="discord_equip"),
     path(
         "discord/<str:discord_user_id>/disconnect/",
         views.discord_disconnect,
