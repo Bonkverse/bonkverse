@@ -20,8 +20,12 @@ source of links, so Discord needs a way in that proves the person.
   user's id and name. The person who made the code is already signed in, so
   this works for every account, including ones a room code can't add.
 - **One Discord account per person** (`DiscordLink`, anchored to the main;
-  the person is that account's group). Linking another replaces it; a
-  Discord account linked again moves to whoever linked it last.
+  the person is that account's group). Linking another replaces it (logged
+  as `discord_replaced`, a trail if someone else used your code); a Discord
+  account linked again moves to whoever linked it last. If the account the
+  link hangs on leaves its group, the link ends (it can't tell which side is
+  the person): they `/connect` again. An account joining a group that has a
+  link drops its own.
 - **What Discord may do:** `/whois`, `/switch` (which of the person's
   accounts Discord actions use, `DiscordLink.active`, the main by default),
   unlink Discord, and `/equip` (next PR). **Changing the main or removing

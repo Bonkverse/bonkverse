@@ -280,12 +280,16 @@ def collect(request):
 # ── Discord link (accounts/discord_link.py, ADR 0028) ─────────────────
 
 
+MAX_DISCORD_ID = 2**63 - 1  # a snowflake is 64-bit; the column is a signed bigint
+
+
 def _discord_id(value) -> int | None:
-    """A Discord snowflake (positive, at most 20 digits), or None."""
+    """A Discord snowflake (ASCII digits, 1 to 2**63-1), or None."""
     text = str(value or "").strip()
-    if not text.isdigit() or len(text) > 20 or int(text) <= 0:
+    if not text or not (text.isascii() and text.isdigit()) or len(text) > 19:
         return None
-    return int(text)
+    number = int(text)
+    return number if 0 < number <= MAX_DISCORD_ID else None
 
 
 def _json_body(request) -> dict:
