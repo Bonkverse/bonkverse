@@ -224,18 +224,16 @@ def test_a_connect_link_survives_the_owners_proof():
     assert DiscordLink.objects.exists()
 
 
-def test_existing_accounts_are_only_read():
+def test_existing_accounts_are_only_read(monkeypatch):
     """site_account_for isn't called for an account that already exists."""
     from accounts import discord_import
 
     _site_account("Existing", 21, proven="password_proven_at")
     called = []
     real = discord_import.site_account_for
-    discord_import.site_account_for = lambda u: called.append(u) or real(u)
-    try:
-        import_links([_row(ALICE, "Existing")])
-    finally:
-        discord_import.site_account_for = real
+    monkeypatch.setattr(discord_import, "site_account_for", lambda u: called.append(u) or real(u))
+
+    import_links([_row(ALICE, "Existing")])
 
     assert called == []
 
@@ -258,7 +256,7 @@ def test_an_unproven_multi_member_group_gives_up_only_the_listed_account():
     assert DiscordLink.objects.get().account == new_main
 
 
-def test_connect_resolves_the_persons_conflicts(client, settings):
+def test_connect_resolves_the_persons_conflicts():
     from accounts.discord_link import connect
     from accounts.models import DiscordConnectCode
 
@@ -273,6 +271,87 @@ def test_connect_resolves_the_persons_conflicts(client, settings):
         expires_at=timezone.now() + __import__("datetime").timedelta(minutes=5),
     )
 
+    import_links([_row(BOB, "OwnersAccount")])  # someone else claims it too
+
     connect(ALICE, code)
 
-    assert DiscordImportConflict.objects.get().resolved_at is not None
+    assert DiscordImportConflict.objects.get(discord_user_id=ALICE).resolved_at is not None
+    assert DiscordImportConflict.objects.get(discord_user_id=BOB).resolved_at is None
+
+
+# ── Review of 1ba3959 ───────────────────────────────────────────────────
+
+
+def test_three_accounts_end_up_in_one_group():
+    import_links([_row(ALICE, "One", main=True), _row(ALICE, "Two"), _row(ALICE, "Three")])
+
+    one, two, three = (BonkUser.objects.get(username=n) for n in ("One", "Two", "Three"))
+    assert groups.same_group(one, two) and groups.same_group(one, three)
+    assert groups.is_main(one)
+
+
+def test_a_password_sign_in_takes_an_imported_account_out_of_its_group(client, mocked_http):
+    """The owner's proof undoes the grouping too (sign_in._reclaim)."""
+    from tests.conftest import load_bonk_fixture
+
+    import_links([_row(ALICE, "ClaimerMain", main=True), _row(ALICE, "TestPlayer")])
+    claimed = BonkUser.objects.get(username="TestPlayer")
+    mocked_http.post(
+        "https://bonk2.io/scripts/login_legacy.php", json=load_bonk_fixture("login_success")
+    )
+
+    client.post("/login/", {"username": "TestPlayer", "password": "hunter2"})
+
+    claimed.refresh_from_db()
+    assert claimed.account_group_id is None
+    assert not DiscordLink.objects.filter(account_id__in=groups.member_ids(claimed)).exists()
+
+
+def test_a_link_on_someone_proven_during_the_run_is_swept(monkeypatch):
+    """The owner proves the account between the import's check and its link."""
+    from accounts import discord_import
+
+    real = discord_import._import_one
+
+    def prove_meanwhile(discord_user_id, rows, counts):
+        real(discord_user_id, rows, counts)
+        account = BonkUser.objects.get(username="Racer")
+        BonkAccountLink.objects.create(
+            user=account,
+            bonk_player=BonkPlayer.objects.create(username="Racer", bonk_id=30),
+            active=True,
+            password_proven_at=timezone.now(),
+        )
+
+    monkeypatch.setattr(discord_import, "_import_one", prove_meanwhile)
+
+    counts = import_links([_row(ALICE, "Racer")])
+
+    assert counts["imported_links_dropped_after"] == 1
+    assert not DiscordLink.objects.exists()
+
+
+def test_one_person_failing_doesnt_stop_the_rest(monkeypatch):
+    from accounts import discord_import
+
+    real = discord_import._import_one
+
+    def flaky(discord_user_id, rows, counts):
+        if discord_user_id == ALICE:
+            counts["discord_users"] += 1  # not kept: that transaction is undone
+            raise RuntimeError("boom")
+        real(discord_user_id, rows, counts)
+
+    monkeypatch.setattr(discord_import, "_import_one", flaky)
+
+    counts = import_links([_row(ALICE, "AliceOnly"), _row(BOB, "BobOnly")])
+
+    assert counts["failed_try_again"] == 1
+    assert counts["discord_users"] == 1 and counts["discord_users_linked"] == 1
+    assert DiscordLink.objects.get().discord_user_id == BOB
+
+
+def test_a_missing_name_is_recorded_not_crashed():
+    import_links([BotLink(discord_user_id=ALICE, bonk_username=None, is_main=False)])
+
+    assert DiscordImportConflict.objects.get().reason == DiscordImportConflict.INVALID_NAME

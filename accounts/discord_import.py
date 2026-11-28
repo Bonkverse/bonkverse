@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 from collections import Counter, defaultdict
 
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Q
 
 from core.bonk import BonkUsername, InvalidUsername, same_name
@@ -62,25 +62,33 @@ def import_links(bot_links, *, dry_run: bool = False) -> Counter:
     by_user = defaultdict(list)
     for row in bot_links:
         by_user[row.discord_user_id].append(row)
+
+    def run_all():
+        for discord_user_id, rows in by_user.items():
+            mine: Counter = Counter()
+            try:
+                # One transaction (a savepoint in a dry run) per Discord user:
+                # short locks, and one failure doesn't undo the rest.
+                with transaction.atomic():
+                    _import_one(discord_user_id, rows, mine)
+            except Exception:
+                counts["failed_try_again"] += 1
+                # No traceback: database errors can quote names and ids.
+                logger.error("bonxbot link import failed for one Discord user")
+                continue
+            counts.update(mine)  # only what was kept
+        counts["imported_links_dropped_after"] += _drop_links_on_proven_people()
+
     if dry_run:
         # Everything in one transaction, rolled back: exact counts, no writes.
         try:
             with transaction.atomic():
-                for discord_user_id, rows in by_user.items():
-                    _import_one(discord_user_id, rows, counts)
+                run_all()
                 raise _DryRun
         except _DryRun:
             pass
     else:
-        # One transaction per Discord user: short locks while the site is up,
-        # and one failing person doesn't undo the rest.
-        for discord_user_id, rows in by_user.items():
-            try:
-                with transaction.atomic():
-                    _import_one(discord_user_id, rows, counts)
-            except IntegrityError:
-                counts["failed_try_again"] += 1
-                logger.exception("bonxbot link import failed for one Discord user")
+        run_all()
     logger.info("bonxbot link import | dry_run=%s | %s", dry_run, dict(counts))
     return counts
 
@@ -100,6 +108,8 @@ def _import_one(discord_user_id: int, rows, counts: Counter) -> None:
         return
     main = next((account for account, is_main in usable if is_main), usable[0][0])
     for account, _ in usable:
+        main.refresh_from_db()
+        account.refresh_from_db()
         if account.pk != main.pk and not groups.same_group(main, account):
             groups.join(main, account)
             counts["accounts_grouped"] += 1
@@ -113,12 +123,28 @@ def _import_one(discord_user_id: int, rows, counts: Counter) -> None:
     counts["accounts_linked"] += len(usable)
 
 
+def _drop_links_on_proven_people() -> int:
+    """A final sweep: an imported link whose person someone proved on the site
+    while the import ran ends, as end_imported_link would have done."""
+    proven = set(
+        BonkAccountLink.objects.filter(
+            Q(password_proven_at__isnull=False) | Q(room_proven_at__isnull=False)
+        ).values_list("user_id", flat=True)
+    )
+    dropped = 0
+    for link in DiscordLink.objects.filter(source=DiscordLink.IMPORT).select_related("account"):
+        if proven & set(groups.member_ids(link.account)):
+            link.delete()
+            dropped += 1
+    return dropped
+
+
 def _usable_account(discord_user_id: int, name: str, counts: Counter) -> BonkUser | None:
     """The site account to link for `name`, or None after recording why not.
     An existing account is only read here; a new one is made only for a
     name no site account has."""
     try:
-        username = BonkUsername(name)
+        username = BonkUsername(name or "")
     except InvalidUsername:
         _conflict(discord_user_id, name, DiscordImportConflict.INVALID_NAME, None, counts)
         return None
@@ -166,6 +192,6 @@ def _conflict(discord_user_id, name, reason, account, counts: Counter) -> None:
     counts[f"left_alone_{reason}"] += 1
     DiscordImportConflict.objects.get_or_create(
         discord_user_id=discord_user_id,
-        bonk_username=name[:64],
+        bonk_username=(name or "")[:64],
         defaults={"reason": reason, "site_account": account},
     )
