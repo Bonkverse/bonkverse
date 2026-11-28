@@ -112,6 +112,13 @@ class BonxBotDB:
                 (error, bot_skin_id),
             )
 
+    def read_only(self) -> "BonxBotDB":
+        """Refuse writes on this connection from now on (the link import only
+        reads)."""
+        with self._conn.cursor() as cur:
+            cur.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        return self
+
     def links(self) -> list[BotLink]:
         """Every Discord↔bonk.io link BonxBot holds, by Discord user, oldest
         first (read only; RFC-0003 phase 7 import)."""

@@ -6,8 +6,9 @@ ADR 0028). Run on the bonkverse service:
 
 Links never go into a site account its owner proved on the site; those, and
 any other link it leaves alone, are listed for staff in the admin ("Discord
-import conflicts"). The BonxBot database URL comes from --database-url or
-BONXBOT_DATABASE_URL (the Bonx DB service's connection URL); it's only read.
+import conflicts"). The BonxBot database URL comes from BONXBOT_DATABASE_URL
+(the Bonx DB service's connection URL; --database-url also works but puts it
+in your shell history). The connection is read-only.
 Safe to run again. Prints counts, never names.
 """
 
@@ -29,7 +30,7 @@ class Command(BaseCommand):
     def handle(self, *args, database_url, dry_run, **options):
         if not database_url:
             raise CommandError("Pass --database-url or set BONXBOT_DATABASE_URL.")
-        db = BonxBotDB(database_url)
+        db = BonxBotDB(database_url).read_only()
         try:
             rows = db.links()
         finally:
