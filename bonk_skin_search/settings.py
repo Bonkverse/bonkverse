@@ -271,6 +271,8 @@ CSRF_TRUSTED_ORIGINS = [
     "https://bonkverse.io",
     "https://www.bonkverse.io",
     "https://editor.bonkverse.io",
+    # The skin editor's public beta (RFC-0005), until it replaces the editor.
+    "https://beta.editor.bonkverse.io",
     "http://localhost:8000",
     "http://127.0.0.1:8000",
     "http://localhost:5173",
@@ -281,6 +283,7 @@ CSRF_TRUSTED_ORIGINS = [
 # headers can show who is signed in.
 CORS_ALLOWED_ORIGINS = [
     "https://editor.bonkverse.io",
+    "https://beta.editor.bonkverse.io",  # the editor's public beta (RFC-0005)
     "https://replays.bonkverse.io",
     "https://docs.bonkverse.io",
     "https://bonkverse.io",
