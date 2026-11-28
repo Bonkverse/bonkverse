@@ -68,6 +68,10 @@
     "name": "bot_api:discord_disconnect"
   },
   {
+    "route": "api/bot/discord/<str:discord_user_id>/equip/",
+    "name": "bot_api:discord_equip"
+  },
+  {
     "route": "api/bot/discord/<str:discord_user_id>/switch/",
     "name": "bot_api:discord_switch"
   },

@@ -4,7 +4,9 @@ Owns: images for a skin code that isn't a gallery skin (a player's worn
 skin), rendered once per code by the editor's render service and kept on
 the media volume (skin_media.py writes them); and adding a skin to someone's
 collection (their favorites) from a BonkLeagues link or a skin id, uploading
-it first if Bonkverse doesn't have it (`collect`, for BonxBot).
+it first if Bonkverse doesn't have it (`collect`, for BonxBot); and wearing a
+skin on a bonk.io account without a browser (`wearing`, for BonxBot's
+/equip: skins/wearing.py).
 Does not own: gallery skins' own images (skin_media.save_render via
 rerender.py, skin_import.py, views/publish.py) or serving /media/ (views/media.py).
 """
@@ -20,6 +22,7 @@ from core.bonk import InvalidSkinCode, SkinCode
 from integrations.editor_render import render_skin_code
 
 from . import skin_media
+from . import wearing  # noqa: F401 - wear without a browser, for BonxBot's /equip
 from .models import CreatorSource, Skin, SubmissionSource
 from .submitters import Submission, discord_id_or_none  # noqa: F401 - the id parser is for other apps
 

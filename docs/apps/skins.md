@@ -29,10 +29,11 @@ All in `skins/urls.py`; views in `skins/views/`, one module per area.
 ## Public entry points for other apps
 
 - `skins/selectors.py`: skin cards (`decorate_skins_for_user`), home strips, top skins, a creator's skins and stats, favorites; reads other pages need about players and links (`bonk_players_named`, `account_links_for`, `flash_friend_counts`).
-- `skins/services.py`: `code_image(skin_code, kind)`, images for any skin code (players' worn-skin avatars).
+- `skins/services.py`: `code_image(skin_code, kind)`, images for any skin code (players' worn-skin avatars); `wearing`, wearing a skin on a bonk.io account without a browser (BonxBot's `/equip`, ADR 0028).
 
 ## Inside the app
 
+- `wearing.py`: `wear(user, link, skin_code, slot)`, the part of Wear that doesn't need a browser: one wear at a time per account, the token from the broker with one refresh if bonk.io refuses it, the bonk.io call, recording the worn skin. Returns a `Refusal` (reconnect, in progress, paused, unavailable, or bonk.io's answer); `views/wear.py` and BonxBot's `/equip` each turn it into their own JSON. Both count against the same per-account `wear_burst` / `wear` limits (`RATE_GROUP`).
 - `votes.py`: `cast_vote`, the one way vote counters change (ADR 0014): one vote per person across their group of bonk.io accounts, the latest wins, and a new vote needs bonk.io level 5 (ADR 0023); `group_vote`, `why_cant_vote`; `merge_votes_into_group` when an account joins a group; `recount_votes`, `fix_vote_counts` for `audit_vote_counts`.
 - `skin_media.py`: the one writer of skin image files and rows (`save_render`; [skin-images.md](../architecture/skin-images.md)).
 - `rerender.py`: `rerender(skin)`, shared by the staff button and `rerender_skins`.

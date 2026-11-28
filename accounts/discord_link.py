@@ -239,6 +239,16 @@ def whois_account(username: str) -> dict | None:
     return {"discord_user_id": str(link.discord_user_id), "username": account.username}
 
 
+def discord_account(discord_user_id: int) -> BonkUser | None:
+    """The account Discord actions use for this Discord user (/switch's
+    choice, else the main), or None when they aren't linked."""
+    found = _person(discord_user_id)
+    if found is None:
+        return None
+    link, accounts = found
+    return _active(link, accounts)
+
+
 # ── BonxBot: /switch, disconnect ──────────────────────────────────────
 
 
