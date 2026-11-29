@@ -31,7 +31,6 @@ the import codes (invalid_link 422, fetch_failed 502, render_failed 502, …).
 import functools
 import logging
 import json
-import math
 
 from django.conf import settings
 from django.db import OperationalError
@@ -55,7 +54,6 @@ from accounts.services import (
 from core.bonk import AvatarSlot, BonkUsername, InvalidUsername
 from core.bot_auth import bot_authorized
 from core.ratelimits import hit, limit
-from integrations.bonk_api import AVATAR_UPDATE_SCRIPT, BonkError, rate_limit_cooldowns
 from integrations.map_decoder import DecodeError, decode_map_configured
 from skins.models import Skin
 from skins.selectors import best_matches, random_skin
@@ -64,6 +62,7 @@ from skins.services import discord_id_or_none, wearing
 
 from .. import selectors
 from ..responses import fail, ok
+from .wear_errors import wear_refused
 
 logger = logging.getLogger(__name__)
 
@@ -394,29 +393,6 @@ def discord_disconnect(request, discord_user_id):
     return ok({"disconnected": True})
 
 
-def _equip_refused(refusal, account) -> object:
-    """A /equip that didn't happen, as the bot API's error."""
-    if refusal.kind == wearing.RECONNECT or (
-        refusal.kind == wearing.BONK and refusal.result.error == BonkError.TOKEN_REJECTED
-    ):
-        return fail("not_connected", 409, account=account.username)
-    if refusal.kind == wearing.IN_PROGRESS:
-        return fail("wear_in_progress", 429)
-    if refusal.kind == wearing.PAUSED:
-        return fail("rate_limited", 503, retry_after=refusal.seconds)
-    if refusal.kind == wearing.UNAVAILABLE:
-        return fail("unavailable", 502)
-    error = refusal.result.error
-    if error == BonkError.AVATAR_TOO_BIG:
-        return fail("avatar_too_big", 422)
-    if error == BonkError.RATE_LIMITED:
-        wait = math.ceil(rate_limit_cooldowns.remaining(AVATAR_UPDATE_SCRIPT)) or None
-        return fail("rate_limited", 503, retry_after=wait)
-    if error == BonkError.UNAVAILABLE:
-        return fail("unavailable", 502)
-    return fail("rejected", 502)
-
-
 @bot_endpoint("POST")
 def discord_equip(request, discord_user_id):
     """/equip: wear a Bonkverse skin on the account Discord uses (/switch's
@@ -458,7 +434,7 @@ def discord_equip(request, discord_user_id):
     slot = AvatarSlot.choose(requested_slot, link.active_slot)
     refusal = wearing.wear(account, link, skin.skin_code, slot)
     if refusal:
-        return _equip_refused(refusal, account)
+        return wear_refused(refusal, account)
     try:
         log_event(account, "skin_worn", skin=skin, source="discord")
     except Exception:  # bonk.io applied it: never answer an error for that
