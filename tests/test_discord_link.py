@@ -273,6 +273,28 @@ def test_the_linked_list_shows_what_whois_by_account_shows(client, person):
     assert listed == {"AliceMain": str(ALICE), "AliceAlt": str(ALICE), "Solo": str(BOB)}
 
 
+def test_the_linked_list_takes_two_queries_however_many_links(
+    client, django_assert_max_num_queries
+):
+    from django.test import Client
+
+    for number in range(4):
+        browser = Client()
+        main = _account(f"Main{number}", 100 + number)
+        groups.join(main, _account(f"Alt{number}", 200 + number))
+        main.refresh_from_db()
+        main.account_group.show_on_profiles = True
+        main.account_group.save()
+        _signed_in_as_main(browser, main)
+        _connect(browser, 300 + number, _code(browser))
+
+    from accounts.discord_link import linked_accounts
+
+    with django_assert_max_num_queries(2):
+        rows = linked_accounts()
+    assert len(rows) == 8
+
+
 def test_switch_picks_the_account_discord_uses(client, person):
     _connect(client, ALICE, _code(client))
 
