@@ -47,7 +47,9 @@ RFC-0003 phase 5, [ADR 0023](../adr/0023-account-groups-of-site-accounts.md), `a
 
 ## Discord (phase 7, ADR 0028)
 
-One Discord account per person, linked with a code from the site: the main, signed in here by its own proof, gets a code in Settings ("Get a code for /connect", 10 minutes, once) and runs `/connect CODE` in BonxBot. BonxBot's API (`/api/bot/discord/…`, `public_api/views/bot.py`) then answers `/whois` (following "Also plays as…"), `/switch` (which account Discord actions use) and unlinking. Changing the main or removing accounts stays on the site.
+One Discord account per person, linked with a code from the site: the main, signed in here by its own proof, gets a code in Settings ("Get a code for /connect", 10 minutes, once) and runs `/connect CODE` in BonxBot. BonxBot's API (`/api/bot/discord/…`, `public_api/views/bot.py`) then answers `/whois` (following "Also plays as…"), `/switch` (which account Discord actions use), `/equip` (wear a skin on that account, `skins/wearing.py`, same limits as Wear), the replay feed's list of linked accounts (`discord/linked/`) and unlinking. Changing the main or removing accounts stays on the site.
+
+BonxBot's old links were imported once on 2026-11-28 (`import_bonxbot_links`, `discord_import.py`): 105 accounts linked for 57 Discord users; links it left alone are in the admin under **Discord import conflicts**, and those people use `/connect`. BonxBot has read only the site since (BonxBot #29).
 
 ## Public entry points for other apps
 

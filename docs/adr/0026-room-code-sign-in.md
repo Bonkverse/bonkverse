@@ -1,6 +1,8 @@
 # ADR 0026: Sign in with a code typed in a bot-hosted room
 
-**Status:** Proposed, experimental.
+**Status:** accepted and live (RFC-0003; #192, #196, #197), still labelled
+**Experimental** on the site. It replaced friend-request sign-in
+([ADR 0024](0024-friend-request-sign-in.md), removed 2026-11-27).
 - **Research:** protocol in [docs/bonk/rooms.md](../bonk/rooms.md).
 - **Live test:** a one-file prototype passed on 2026-11-25. A signed-in
   player joined the bot's room, the server reported the real account, and

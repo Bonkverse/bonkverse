@@ -1,7 +1,8 @@
 # ADR 0028: Discord is linked with a code from the site
 
-**Status:** accepted, 2026-11-28 (owner). RFC-0003 phase 7, PR 1. Replaces
-BonxBot's friend-request `/link` once BonxBot switches over (phase 7, PR 3).
+**Status:** accepted, 2026-11-28 (owner). RFC-0003 phase 7, PR 1. Done the
+same day: the import ran, BonxBot switched to the site (BonxBot #29, #30) and
+`DISCORD_CONNECT_ENABLED` is on. BonxBot's friend-request `/link` is gone.
 
 **Context.** BonxBot links a Discord user to bonk.io accounts with a friend
 request to the bot account, the same weakness Bonkverse removed from its own
