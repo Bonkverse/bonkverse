@@ -31,6 +31,7 @@ in `settings.RATE_LIMITS`; each can be overridden with `RATE_LIMIT_<TIER>`:
 | `bot` | 300/m | BonxBot's endpoints, `/api/bot/` skins (search, random, by id), players, map decoding, collection and the Discord link (`discord/…`) (token-authenticated; one counter for the bot's IP) |
 | `extension` | 120/m | The Bonkverse extension's `/api/ext/v1/` `me/`, `wear/`, `signout/` (per IP; wears also count per account against `wear_burst` / `wear`) |
 | `extension_signin` | 30/h | The extension's `session/` (one login_auto.php call each) and `connect/` (per IP) |
+| `extension_signin_all` | 240/h | The extension's `session/` for the whole site (`key=EVERYONE`): junk tokens can't spend the login_auto.php budget |
 | `api_auth_fail` | 20/m, per IP | Failed key checks on `/api/v1/` before that IP waits |
 
 The public API's tiers use `public_api.auth.api_endpoint` instead of `@limit`:

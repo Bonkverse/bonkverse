@@ -18,7 +18,13 @@ from django.test import Client
 from django.utils import timezone
 
 from accounts import groups
-from accounts.models import BonkAccountLink, BonkUser, ExtensionConnectCode, ExtensionToken
+from accounts.models import (
+    BonkAccountLink,
+    BonkUser,
+    DiscordLink,
+    ExtensionConnectCode,
+    ExtensionToken,
+)
 from integrations.bonk_api import LOGIN_SCRIPT, rate_limit_cooldowns
 from tests.conftest import connect_bonk, load_bonk_fixture, make_bonk_token
 from tests.factories import BonkPlayerFactory, SkinFactory, UserFactory
@@ -42,14 +48,20 @@ def _auto_answer(**changes) -> dict:
     return answer
 
 
-def _post(client, path, body=None, key=None):
+INSTALL = "install-aaaa-1111"
+
+
+def _post(client, path, body=None, key=None, **meta):
     extra = {"HTTP_AUTHORIZATION": f"Bearer {key}"} if key else {}
+    extra.update(meta)
+    if path in ("session/", "connect/") and isinstance(body, dict):
+        body = {"install_id": INSTALL, **body}
     return client.post(
         f"/api/ext/v1/{path}", json.dumps(body or {}), content_type="application/json", **extra
     )
 
 
-def _session(client, mocked_http, install_id="install-aaaa-1111", **answer):
+def _session(client, mocked_http, install_id=INSTALL, **answer):
     mocked_http.post(LOGIN_AUTO_URL, json=_auto_answer(**answer))
     return _post(client, "session/", {"remember_token": REMEMBER, "install_id": install_id})
 
@@ -114,6 +126,29 @@ def test_a_player_who_kept_no_remember_me_token_isnt_switched_back_on(client, mo
     assert link.bonk_token() not in (None, "old")
 
 
+def test_an_extension_sign_in_keeps_an_earlier_password_sign_in(client, mocked_http):
+    player = UserFactory(username="TestPlayer")
+    bonk_player = BonkPlayerFactory(bonk_id=1234567, username="TestPlayer")
+    link = connect_bonk(Client(), player, player=bonk_player)
+    proven = timezone.now() - timedelta(days=3)
+    BonkAccountLink.objects.filter(pk=link.pk).update(password_proven_at=proven)
+
+    _session(client, mocked_http)
+
+    link.refresh_from_db()
+    assert link.password_proven_at == proven
+
+
+def test_an_extension_sign_in_keeps_a_discord_link_imported_from_bonxbot(client, mocked_http):
+    """Only the owner's own proof ends an import (discord_link.end_imported_link)."""
+    player = UserFactory(username="TestPlayer")
+    DiscordLink.objects.create(discord_user_id=555, account=player, source=DiscordLink.IMPORT)
+
+    _session(client, mocked_http)
+
+    assert DiscordLink.objects.filter(account=player, source=DiscordLink.IMPORT).exists()
+
+
 def test_wear_turned_off_in_settings_stays_off(client, mocked_http):
     """Disconnect in Settings leaves the link keeping no remember-me token."""
     from accounts import bonk_tokens
@@ -149,6 +184,56 @@ def test_making_keys_is_rate_limited(client, mocked_http, settings):
     codes = [_post(client, "session/", {"remember_token": REMEMBER}).status_code for _ in range(3)]
 
     assert codes == [201, 201, 429]
+
+
+def test_the_whole_site_s_sign_ins_are_capped(client, mocked_http, settings):
+    """Junk tokens from many IPs can't spend bonk.io's login_auto.php budget."""
+    settings.RATE_LIMITS = {**settings.RATE_LIMITS, "extension_signin_all": "2/h"}
+    mocked_http.post(LOGIN_AUTO_URL, json=_auto_answer())
+
+    codes = [
+        _post(
+            client, "session/", {"remember_token": REMEMBER}, REMOTE_ADDR=f"203.0.113.{n}"
+        ).status_code
+        for n in range(3)
+    ]
+
+    assert codes == [201, 201, 429]
+    assert len(mocked_http.calls) == 2
+
+
+@pytest.mark.parametrize("install_id", [None, "", "short", "x" * 65, "has space here", 42])
+def test_a_sign_in_needs_an_install_id(client, mocked_http, install_id):
+    body = {"remember_token": REMEMBER, "install_id": install_id}
+
+    response = _post(client, "session/", body)
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_install_id"
+    assert len(mocked_http.calls) == 0
+
+
+def test_an_account_keeps_at_most_20_live_keys(client, mocked_http, monkeypatch):
+    from accounts import extension
+
+    monkeypatch.setattr(extension, "MAX_LIVE_KEYS", 3)
+    keys = [
+        _session(client, mocked_http, install_id=f"install-{n:04d}").json()["data"]["key"]
+        for n in range(4)
+    ]
+
+    assert ExtensionToken.objects.filter(revoked_at__isnull=True).count() == 3
+    assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {keys[0]}").status_code == 401
+    assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {keys[3]}").status_code == 200
+
+
+def test_ended_keys_are_cleared_after_90_days(client, mocked_http):
+    _session(client, mocked_http, install_id="install-old-1111")
+    ExtensionToken.objects.update(revoked_at=timezone.now() - timedelta(days=91))
+
+    _session(client, mocked_http, install_id="install-new-2222")
+
+    assert list(ExtensionToken.objects.values_list("install_id", flat=True)) == ["install-new-2222"]
 
 
 def test_the_same_browser_signing_in_again_replaces_its_key(client, mocked_http):
@@ -365,6 +450,33 @@ def test_signing_out_ends_the_key(client, keyed):
     assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 401
 
 
+def test_after_signing_out_the_remember_me_token_can_t_sign_back_in(client, keyed, mocked_http):
+    key, _ = keyed
+    _post(client, "signout/", key=key)
+
+    response = _session(client, mocked_http)
+
+    assert response.status_code == 403
+    assert response.json()["error"] == "signed_out"
+    assert not ExtensionToken.objects.filter(revoked_at__isnull=True).exists()
+
+
+def test_another_install_can_still_sign_in_after_one_signed_out(client, keyed, mocked_http):
+    key, _ = keyed
+    _post(client, "signout/", key=key)
+
+    assert _session(client, mocked_http, install_id="install-bbbb-2222").status_code == 201
+
+
+def test_the_connect_page_signs_a_signed_out_install_back_in(client, keyed, mocked_http):
+    key, player = keyed
+    _post(client, "signout/", key=key)
+    _signed_in(client, player)
+    assert _post(Client(), "connect/", {"code": _code_from_page(client)}).status_code == 201
+    client.logout()
+    assert _session(Client(), mocked_http).status_code == 201
+
+
 def test_wear_puts_a_skin_on_the_key_s_account(client, keyed, mocked_http):
     key, player = keyed
     skin = SkinFactory()
@@ -436,6 +548,7 @@ def test_settings_lists_and_signs_out_an_extension(client, keyed):
     client.post("/accounts/extension/remove/", {"token": token.pk, "next": "/settings/profile/"})
 
     assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 401
+    assert ExtensionToken.objects.get().signed_out
 
 
 @pytest.mark.parametrize("value", ["", "abc", "99999"])

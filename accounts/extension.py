@@ -68,6 +68,8 @@ TOUCH_EVERY = timedelta(minutes=5)
 # A key nobody used for this long stops working (a lost or forgotten
 # browser); the extension then signs in again by itself or asks.
 KEY_IDLE_DAYS = 90
+# Live keys one account may have; signing in past it ends the oldest.
+MAX_LIVE_KEYS = 20
 
 
 class ExtensionProblem(Exception):
@@ -109,17 +111,34 @@ def _install_id(value) -> str:
     )
 
 
-def _issue(user: BonkUser, source: str, user_agent: str, install_id: str = "") -> Issued:
+def _require_install_id(value) -> str:
+    install_id = _install_id(value)
+    if not install_id:
+        raise ExtensionProblem("invalid_install_id", 400, "Update the Bonkverse extension.")
+    return install_id
+
+
+def _issue(user: BonkUser, source: str, user_agent: str, install_id: str) -> Issued:
     key = KEY_PREFIX + secrets.token_urlsafe(KEY_BYTES)
-    install_id = _install_id(install_id)
+    now = timezone.now()
     with transaction.atomic():
-        if install_id:
-            # The same install signing in again (cleared storage, a new
-            # sign-in after one ended) replaces its own old key, never
-            # another device's.
-            ExtensionToken.objects.filter(
-                user=user, install_id=install_id, revoked_at__isnull=True
-            ).update(revoked_at=timezone.now())
+        # One sign-in at a time per account, so two at once from the same
+        # install can't both keep a key.
+        BonkUser.objects.select_for_update().get(pk=user.pk)
+        mine = ExtensionToken.objects.filter(user=user)
+        # The same install signing in again (cleared storage, a new sign-in
+        # after one ended) replaces its own old rows, sign-out mark
+        # included; never another device's.
+        mine.filter(install_id=install_id).delete()
+        # Ended keys stay a while for the record, then go.
+        mine.filter(revoked_at__lt=now - timedelta(days=KEY_IDLE_DAYS), signed_out=False).delete()
+        live = list(
+            mine.filter(revoked_at__isnull=True)
+            .order_by("-created_at")
+            .values_list("pk", flat=True)
+        )
+        if len(live) >= MAX_LIVE_KEYS:
+            ExtensionToken.objects.filter(pk__in=live[MAX_LIVE_KEYS - 1 :]).update(revoked_at=now)
         token = ExtensionToken.objects.create(
             user=user,
             token_hash=_key_hash(key),
@@ -145,12 +164,15 @@ def exchange_remember_token(
     remember-me token for Wear (the token broker).
 
     Raises:
-        ExtensionProblem: not a token (invalid_remember_token), bonk.io
+        ExtensionProblem: no install id (invalid_install_id), the person
+            signed this install out (signed_out: only the connect page signs
+            it back in), not a token (invalid_remember_token), bonk.io
             didn't accept it (remember_token_rejected), bonk.io is limiting
             Bonkverse (paused, with retry_after), bonk.io can't be reached
             (unavailable), or the name belongs to a protected site account
             (protected_account).
     """
+    install_id = _require_install_id(install_id)
     token = (remember_token or "").strip()
     if not (REMEMBER_TOKEN_MIN <= len(token) <= REMEMBER_TOKEN_MAX) or not token.isprintable():
         raise ExtensionProblem(
@@ -165,6 +187,10 @@ def exchange_remember_token(
         user = site_account_for(result.username, result.bonk_id)
     except ProtectedSiteAccount as refusal:
         raise ExtensionProblem("protected_account", 403, str(refusal)) from refusal
+    if ExtensionToken.objects.filter(user=user, install_id=install_id, signed_out=True).exists():
+        raise ExtensionProblem(
+            "signed_out", 403, "You signed out here. Connect again on Bonkverse to sign back in."
+        )
     # BONK: login_auto.php never sends a new remember-me token; keep the one
     # the extension gave us, so Wear can refresh with it later. Unless the
     # player already has a link here without one: they didn't keep Wear
@@ -253,17 +279,19 @@ def make_connect_code(request) -> NewCode:
 
 
 def redeem_connect_code(code: str, *, user_agent: str = "", install_id: str = "") -> Issued:
-    """Use a connect code: a key for the account that made it.
+    """Use a connect code: a key for the account that made it. Signs the
+    install back in after a sign-out.
 
     Raises:
-        ExtensionProblem: invalid_code or code_expired.
+        ExtensionProblem: invalid_install_id, invalid_code or code_expired.
     """
+    install_id = _require_install_id(install_id)
     if len(_normalize(code)) != CODE_LENGTH:
         raise ExtensionProblem("invalid_code", 400, "That isn't a Bonkverse code.")
     now = timezone.now()
     with transaction.atomic():
         found = (
-            ExtensionConnectCode.objects.select_for_update()
+            ExtensionConnectCode.objects.select_for_update(of=("self",))
             .select_related("account")
             .filter(code_hash=_code_hash(code))
             .first()
@@ -331,9 +359,10 @@ def me(token: ExtensionToken) -> dict:
 
 
 def revoke(token: ExtensionToken) -> None:
-    """The extension signed out: its key stops working."""
+    """The extension signed out: its key stops working, and bonk.io's
+    remember-me token won't sign this install back in."""
     ExtensionToken.objects.filter(pk=token.pk, revoked_at__isnull=True).update(
-        revoked_at=timezone.now()
+        revoked_at=timezone.now(), signed_out=True
     )
     log_event(token.user, "extension_signed_out")
 
@@ -368,10 +397,12 @@ def settings_card(request) -> dict | None:
 
 
 def revoke_from_settings(request, token_id: int) -> bool:
-    """Sign one of this account's extensions out. False if it isn't theirs."""
+    """Sign one of this account's extensions out, for good: bonk.io's
+    remember-me token won't sign that install back in (the connect page
+    can). False if it isn't theirs."""
     changed = ExtensionToken.objects.filter(
         pk=token_id, user=request.user, revoked_at__isnull=True
-    ).update(revoked_at=timezone.now())
+    ).update(revoked_at=timezone.now(), signed_out=True)
     if changed:
         log_event(request.user, "extension_removed")
     return bool(changed)

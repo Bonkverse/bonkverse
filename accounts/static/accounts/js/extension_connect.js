@@ -9,6 +9,8 @@
   const box = document.getElementById('ext-connect');
   if (!box) return;
   const code = box.dataset.code;
+  // Out of the page once read: other scripts here can't pick it up later.
+  delete box.dataset.code;
   const show = (id) => {
     for (const name of ['ext-connect-waiting', 'ext-connect-done', 'ext-connect-missing']) {
       document.getElementById(name).hidden = name !== id;

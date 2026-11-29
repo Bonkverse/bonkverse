@@ -52,8 +52,16 @@ account as well as a password does (login_auto.php names its owner).
   or one that already keeps one; where the player has a link without one
   (they didn't keep Wear connected, or turned it off) the extension doesn't
   turn it back on.
+- **Signing out holds.** The extension's sign-out and Settings' "Sign out"
+  mark that install (`signed_out`): its remember-me token can't sign it
+  back in (`signed_out` 403) until the connect page does. An account keeps
+  at most 20 live keys (signing in past that ends the oldest); ended keys
+  are cleared after 90 days.
 - **Rate limits.** `extension_signin` (30 an hour per IP) for making keys;
-  `extension` (120 a minute per IP) for the rest; wears count per account.
+  `extension_signin_all` (240 an hour for the whole site) on `session/`, so
+  junk tokens from many IPs can't spend the login_auto.php budget and pause
+  Wear and the friend sign-in; `extension` (120 a minute per IP) for the
+  rest; wears count per account.
 
 **Consequences.**
 
@@ -61,12 +69,11 @@ account as well as a password does (login_auto.php names its owner).
   button on bonkverse.io.
 - A stolen key works until it's signed out in Settings (or sits unused for
   90 days), like a stolen remember-me token works on bonk.io until that
-  player logs out there. Keys don't end with other events (a Wear
+  player logs out there. Someone holding the browser itself can still clear
+  the extension and sign in again with bonk.io's remember-me token, as they
+  could on bonk.io; logging out on bonk.io ends that token. Keys don't end with other events (a Wear
   disconnect, a group change): they identify the account, nothing more.
-- Signing an extension out in Settings lasts while the extension honors it:
-  the extension (PR 2) must not sign in again by itself after a sign-out
-  until the player asks.
-  The key can identify the account and wear skins; it can't sign in to the
+- The key can identify the account and wear skins; it can't sign in to the
   site, change groups or read anything private.
 - A remember-me token reaches Bonkverse only from the player's own browser,
   through the extension they installed, and is kept encrypted (ADR 0016).
