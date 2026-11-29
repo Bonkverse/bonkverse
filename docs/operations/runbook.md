@@ -157,10 +157,11 @@ with `/connect`.
 3. If the counts look right: `python manage.py import_bonxbot_links`. Safe to
    run again (linked Discord users are skipped).
 4. Delete `BONXBOT_DATABASE_URL` from `bonkverse`.
-5. Switch over, both at about the same time: set `BONKVERSE_ACCOUNTS=1` on
-   BonxBot (its lookups now ask the site) and `DISCORD_CONNECT_ENABLED=1` on
-   `bonkverse` (Settings shows the Discord card). Try `/accounts` and
-   `/connect` yourself.
+5. Switch over: first set `BONKVERSE_ACCOUNTS=1` on BonxBot (its lookups and
+   `/connect` now use the site) and wait for it to restart, then set
+   `DISCORD_CONNECT_ENABLED=1` on `bonkverse` (Settings shows the Discord
+   card). In that order, no one gets a code BonxBot can't use yet. Try
+   `/accounts` and `/connect` yourself.
 6. Delete `BONK_BOT_USERNAME` and `BONK_BOT_PASSWORD` from BonxBot if they're
    set there: nothing logs in with them any more.
 
