@@ -60,6 +60,17 @@ from .bonk_tokens import usable_token as usable_bonk_token
 from .sign_in import ProtectedSiteAccount, connect_from_wear, sign_in, site_account_for
 from .used_here import rows as used_here_rows
 
+# The Bonkverse extension's sign-in (RFC-0007 phase 3, ADR 0029).
+from .extension import ExtensionProblem
+from .extension import authenticate as authenticate_extension
+from .extension import exchange_remember_token
+from .extension import make_connect_code as make_extension_code
+from .extension import me as extension_me
+from .extension import redeem_connect_code as redeem_extension_code
+from .extension import revoke as revoke_extension
+from .extension import revoke_from_settings as remove_extension
+from .extension import settings_card as extension_settings
+
 # Discord link (RFC-0003 phase 7, ADR 0028): Settings and BonxBot's API.
 from .discord_link import LinkProblem as DiscordLinkProblem
 from .discord_link import connect as connect_discord
@@ -109,4 +120,13 @@ __all__ = [
     "switch_discord_account",
     "discord_whois",
     "discord_whois_account",
+    "ExtensionProblem",
+    "authenticate_extension",
+    "exchange_remember_token",
+    "make_extension_code",
+    "extension_me",
+    "redeem_extension_code",
+    "revoke_extension",
+    "remove_extension",
+    "extension_settings",
 ]

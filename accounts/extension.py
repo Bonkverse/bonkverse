@@ -1,0 +1,316 @@
+"""The Bonkverse extension's sign-in (RFC-0007 phase 3, ADR 0029).
+
+Owns: making the extension's key (`ExtensionToken`) from bonk.io's
+remember-me token (`exchange_remember_token`) or from a code the connect
+page hands over (`make_connect_code`, `redeem_connect_code`), finding the
+account behind a key (`authenticate`), what the extension may know about it
+(`me`), and taking keys away (`revoke`, `revoke_from_settings`), plus what
+Settings lists (`settings_card`).
+Does not own: the HTTP side (public_api/views/extension.py), bonk.io calls
+(integrations/bonk_api.py), stored bonk.io tokens (bonk_tokens.py) or Wear
+(skins/wearing.py).
+
+Owner decisions (2026-11-28/29):
+- Automatic when the player is signed in on bonk.io with "remember me": the
+  extension sends bonk.io's remember-me token, the site checks it with
+  login_auto.php (doesn't count toward bonk.io's login limit) and keeps it
+  for Wear, like "Keep me connected for Wear".
+- Otherwise the player connects on the site: signed in there by the
+  account's own proof (a room code alone doesn't count), the connect page
+  makes a one-time code (10 minutes, once, stored as an HMAC: the Discord
+  link's rules, ADR 0028) and hands it to the extension.
+- The extension only recognizes the account. It never moves accounts
+  between groups or takes one back from another group: that stays with a
+  sign-in on the site, which can tell whose browser it is.
+- A key may identify its account and wear skins on it (with the account's
+  stored bonk.io token and the site's Wear limits).
+
+A key is 32 random bytes ("bvx_" + URL-safe base64), stored as SHA-256:
+long enough that a plain hash is safe, and the lookup is one indexed query.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import hmac
+import logging
+import math
+import secrets
+from dataclasses import dataclass
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+from integrations.bonk_api import LOGIN_AUTO_SCRIPT, BonkError, get_client, rate_limit_cooldowns
+
+from . import bonk_tokens, groups
+from .devices import label_for
+from .events import log_event
+from .models import BonkUser, ExtensionConnectCode, ExtensionToken
+from .sign_in import ProtectedSiteAccount, link_bonk_player, site_account_for
+
+logger = logging.getLogger(__name__)
+
+KEY_PREFIX = "bvx_"
+KEY_BYTES = 32
+CODE_MINUTES = 10
+CODE_LENGTH = 8
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L
+# BONK: remember-me tokens seen so far are 40-64 characters; anything far
+# outside that isn't one, and isn't worth a bonk.io call.
+REMEMBER_TOKEN_MIN = 16
+REMEMBER_TOKEN_MAX = 256
+# How often a key's "last used" is written: often enough for Settings.
+TOUCH_EVERY = timedelta(minutes=5)
+
+
+class ExtensionProblem(Exception):
+    """Why the extension can't be signed in; `code` and `status` are for the API."""
+
+    def __init__(self, code: str, status: int, message: str, retry_after: int | None = None):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.message = message
+        self.retry_after = retry_after
+
+
+@dataclass
+class Issued:
+    key: str  # given to the extension once; only its hash is stored
+    token: ExtensionToken
+
+
+@dataclass
+class NewCode:
+    code: str  # "ABCD-2345"
+    expires_at: object
+
+
+def _key_hash(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _issue(user: BonkUser, source: str, user_agent: str) -> Issued:
+    key = KEY_PREFIX + secrets.token_urlsafe(KEY_BYTES)
+    token = ExtensionToken.objects.create(
+        user=user, token_hash=_key_hash(key), source=source, label=label_for(user_agent)[:80]
+    )
+    log_event(user, "extension_connected", source=source)
+    return Issued(key=key, token=token)
+
+
+# ── Automatic: bonk.io's remember-me token ───────────────────────────
+
+
+def exchange_remember_token(remember_token: str, *, user_agent: str = "") -> Issued:
+    """A key for the bonk.io account a remember-me token belongs to.
+
+    login_auto.php tells us whose token it is. The site account is found or
+    made the way a password login does (`site_account_for`), linked to that
+    bonk.io account without counting as a password sign-in, and keeps the
+    remember-me token for Wear (the token broker).
+
+    Raises:
+        ExtensionProblem: not a token (invalid_remember_token), bonk.io
+            didn't accept it (remember_token_rejected), bonk.io is limiting
+            Bonkverse (paused, with retry_after), bonk.io can't be reached
+            (unavailable), or the name belongs to a protected site account
+            (protected_account).
+    """
+    token = (remember_token or "").strip()
+    if not (REMEMBER_TOKEN_MIN <= len(token) <= REMEMBER_TOKEN_MAX) or not token.isprintable():
+        raise ExtensionProblem(
+            "invalid_remember_token", 400, "That isn't a bonk.io remember-me token."
+        )
+    result = get_client().login_auto(token)
+    if not result.ok:
+        raise _login_problem(result.error)
+    if result.username is None or result.bonk_id is None:
+        raise ExtensionProblem("rejected", 502, "bonk.io didn't say whose account that is.")
+    try:
+        user = site_account_for(result.username, result.bonk_id)
+    except ProtectedSiteAccount as refusal:
+        raise ExtensionProblem("protected_account", 403, str(refusal)) from refusal
+    # BONK: login_auto.php never sends a new remember-me token; keep the one
+    # the extension gave us, so Wear can refresh with it later.
+    link_bonk_player(
+        user, dataclasses.replace(result, remember_token=token), remember=True, proof=False
+    )
+    return _issue(user, ExtensionToken.BONK_REMEMBER, user_agent)
+
+
+def _login_problem(error) -> ExtensionProblem:
+    if error == BonkError.NOT_FOUND:
+        return ExtensionProblem(
+            "remember_token_rejected",
+            401,
+            "bonk.io doesn't know that token. Sign in on bonk.io again.",
+        )
+    if error == BonkError.RATE_LIMITED:
+        wait = math.ceil(rate_limit_cooldowns.remaining(LOGIN_AUTO_SCRIPT)) or 60
+        return ExtensionProblem("paused", 503, "bonk.io is busy. Try again soon.", retry_after=wait)
+    if error == BonkError.UNAVAILABLE:
+        return ExtensionProblem("unavailable", 502, "bonk.io can't be reached right now.")
+    return ExtensionProblem("rejected", 502, "bonk.io didn't accept that token.")
+
+
+# ── On the site: the connect code ────────────────────────────────────
+
+
+def _normalize(code: str) -> str:
+    return "".join(ch for ch in (code or "").upper() if ch.isalnum())
+
+
+def _code_hash(code: str) -> str:
+    return hmac.new(
+        settings.SECRET_KEY.encode(),
+        f"extension-connect:{_normalize(code)}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def signed_in_by_own_proof(request) -> bool:
+    """Whether the account signed in here proved itself (password,
+    remember-me, trusted browser), not just a room code (ADR 0026)."""
+    return request.user.is_authenticated and request.user.pk not in groups.code_only_ids(request)
+
+
+def make_connect_code(request) -> NewCode:
+    """A code the connect page hands to the extension on this browser. The
+    account's earlier unused codes stop working.
+
+    Raises:
+        groups.NotAllowed: signed in by a room code alone.
+    """
+    if not signed_in_by_own_proof(request):
+        raise groups.NotAllowed("Sign in with your password (or on a trusted browser) first.")
+    account = request.user
+    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+    expires_at = timezone.now() + timedelta(minutes=CODE_MINUTES)
+    with transaction.atomic():
+        BonkUser.objects.select_for_update().get(pk=account.pk)
+        ExtensionConnectCode.objects.filter(account=account).delete()
+        ExtensionConnectCode.objects.filter(expires_at__lt=timezone.now()).delete()
+        ExtensionConnectCode.objects.create(
+            account=account, code_hash=_code_hash(code), expires_at=expires_at
+        )
+    log_event(account, "extension_code_made")
+    return NewCode(code=f"{code[:4]}-{code[4:]}", expires_at=expires_at)
+
+
+def redeem_connect_code(code: str, *, user_agent: str = "") -> Issued:
+    """Use a connect code: a key for the account that made it.
+
+    Raises:
+        ExtensionProblem: invalid_code or code_expired.
+    """
+    if len(_normalize(code)) != CODE_LENGTH:
+        raise ExtensionProblem("invalid_code", 400, "That isn't a Bonkverse code.")
+    now = timezone.now()
+    with transaction.atomic():
+        found = (
+            ExtensionConnectCode.objects.select_for_update()
+            .select_related("account")
+            .filter(code_hash=_code_hash(code))
+            .first()
+        )
+        if found is None or found.used_at is not None:
+            raise ExtensionProblem(
+                "invalid_code", 400, "That code doesn't work. Connect again on Bonkverse."
+            )
+        if found.expires_at <= now:
+            raise ExtensionProblem(
+                "code_expired", 410, "That code has expired. Connect again on Bonkverse."
+            )
+        found.used_at = now
+        found.save(update_fields=["used_at"])
+        return _issue(found.account, ExtensionToken.SITE_CONNECT, user_agent)
+
+
+# ── Using a key ──────────────────────────────────────────────────────
+
+
+def authenticate(key: str) -> ExtensionToken | None:
+    """The live key behind an `Authorization: Bearer bvx_…` value, or None.
+    Writes "last used" at most every TOUCH_EVERY."""
+    key = (key or "").strip()
+    if not key.startswith(KEY_PREFIX) or len(key) > 100:
+        return None
+    token = (
+        ExtensionToken.objects.select_related("user")
+        .filter(token_hash=_key_hash(key), revoked_at__isnull=True)
+        .first()
+    )
+    if token is None:
+        return None
+    now = timezone.now()
+    if token.last_used_at is None or now - token.last_used_at > TOUCH_EVERY:
+        ExtensionToken.objects.filter(pk=token.pk).update(last_used_at=now)
+    return token
+
+
+def me(token: ExtensionToken) -> dict:
+    """What the extension may know: its account, the person's other
+    accounts (their group), and whether Wear can use the account."""
+    user = token.user
+    names = [member.username for member in groups.members(user)]
+    link = bonk_tokens.link_for_account(user)
+    main = (
+        user.account_group.main.username
+        if user.account_group_id and user.account_group.main_id
+        else user.username
+    )
+    return {
+        "account": user.username,
+        "main": main,
+        "group": names or [user.username],
+        "connected_for_wear": bonk_tokens.connection(link)["state"] != "disconnected",
+        "source": token.source,
+    }
+
+
+def revoke(token: ExtensionToken) -> None:
+    """The extension signed out: its key stops working."""
+    ExtensionToken.objects.filter(pk=token.pk, revoked_at__isnull=True).update(
+        revoked_at=timezone.now()
+    )
+    log_event(token.user, "extension_signed_out")
+
+
+# ── Settings ─────────────────────────────────────────────────────────
+
+
+def settings_card(request) -> dict | None:
+    """The extensions signed in to this account, for Settings. None while
+    the extension sign-in is off (settings.EXTENSION_API_ENABLED)."""
+    if not settings.EXTENSION_API_ENABLED:
+        return None
+    rows = ExtensionToken.objects.filter(user=request.user, revoked_at__isnull=True).order_by(
+        "-created_at"
+    )
+    return {
+        "tokens": [
+            {
+                "id": row.pk,
+                "label": row.label or "A browser",
+                "source": row.get_source_display(),
+                "created_at": row.created_at,
+                "last_used_at": row.last_used_at,
+            }
+            for row in rows
+        ],
+    }
+
+
+def revoke_from_settings(request, token_id: int) -> bool:
+    """Sign one of this account's extensions out. False if it isn't theirs."""
+    changed = ExtensionToken.objects.filter(
+        pk=token_id, user=request.user, revoked_at__isnull=True
+    ).update(revoked_at=timezone.now())
+    if changed:
+        log_event(request.user, "extension_removed")
+    return bool(changed)

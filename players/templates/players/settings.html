@@ -163,6 +163,29 @@ Save button is only for browsers without scripts.
       <p class="pv-fine">To change it, sign in to your main account on this browser.</p>
     {% endif %}
     {% endif %}
+    {# The Bonkverse extension's sign-ins (accounts/extension.py, ADR 0029). Off until the extension ships. #}
+    {% if extension %}
+    <h3 class="pv-subtitle" id="extension">Bonkverse extension</h3>
+    {% if extension.tokens %}
+      <p class="pv-fine">The extension is signed in as {{ request.user.username }} on these browsers. It can see which of your accounts it's on and wear skins on this one.</p>
+      <ul class="pv-account-list">
+        {% for token in extension.tokens %}
+          <li class="pv-account-row">
+            <span class="pv-account-row__name">
+              <strong>{{ token.label }}</strong>
+              <span class="bv-hint">· {{ token.source }} · since {{ token.created_at|date:"M j, Y" }}{% if token.last_used_at %} · last used {{ token.last_used_at|timesince }} ago{% endif %}</span>
+            </span>
+            <form method="post" action="{% url 'accounts:remove_extension_token' %}">
+              {% csrf_token %}<input type="hidden" name="token" value="{{ token.id }}"><input type="hidden" name="next" value="{{ request.path }}#extension">
+              <button type="submit" class="bv-btn">Sign out</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="pv-fine">Not signed in anywhere. It connects by itself when you're signed in on bonk.io with "remember me", or <a href="{% url 'accounts:extension_connect' %}">connect it here</a>.</p>
+    {% endif %}
+    {% endif %}
     {% if used_here %}
       {% with back=request.path|add:"#accounts" %}{% include "accounts/_used_here.html" %}{% endwith %}
     {% endif %}

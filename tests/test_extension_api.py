@@ -1,0 +1,331 @@
+"""The Bonkverse extension's sign-in (accounts/extension.py,
+public_api/views/extension.py, ADR 0029).
+
+A key comes from bonk.io's remember-me token (login_auto.php, mocked here)
+or from a one-time code the connect page makes for an account signed in by
+its own proof. With a key the extension may ask who it is, wear skins on
+that account and sign out. The extension never moves accounts between
+groups. Names are made up; bonk.io is mocked.
+"""
+
+import json
+import time
+from datetime import timedelta
+from urllib.parse import parse_qs
+
+import pytest
+from django.test import Client
+from django.utils import timezone
+
+from accounts import groups
+from accounts.models import BonkAccountLink, BonkUser, ExtensionConnectCode, ExtensionToken
+from integrations.bonk_api import LOGIN_SCRIPT, rate_limit_cooldowns
+from tests.conftest import load_bonk_fixture, make_bonk_token
+from tests.factories import SkinFactory, UserFactory
+
+pytestmark = pytest.mark.django_db
+
+LOGIN_AUTO_URL = "https://bonk2.io/scripts/login_auto.php"
+AVATAR_URL = "https://bonk2.io/scripts/avatar_update.php"
+REMEMBER = "r" * 64
+
+
+@pytest.fixture(autouse=True)
+def _on(settings):
+    settings.EXTENSION_API_ENABLED = True
+
+
+def _auto_answer(**changes) -> dict:
+    answer = load_bonk_fixture("login_auto_success")
+    answer["token"] = make_bonk_token(exp=time.time() + 86400)
+    answer.update(changes)
+    return answer
+
+
+def _post(client, path, body=None, key=None):
+    extra = {"HTTP_AUTHORIZATION": f"Bearer {key}"} if key else {}
+    return client.post(
+        f"/api/ext/v1/{path}", json.dumps(body or {}), content_type="application/json", **extra
+    )
+
+
+def _session(client, mocked_http, **answer):
+    mocked_http.post(LOGIN_AUTO_URL, json=_auto_answer(**answer))
+    return _post(client, "session/", {"remember_token": REMEMBER})
+
+
+# ── Automatic: bonk.io's remember-me token ──────────────────────────────
+
+
+def test_a_remember_me_token_gets_a_key_for_its_account(client, mocked_http):
+    response = _session(client, mocked_http)
+
+    assert response.status_code == 201
+    data = response.json()["data"]
+    assert data["key"].startswith("bvx_")
+    assert data["account"] == "TestPlayer"
+    assert data["group"] == ["TestPlayer"]
+    assert data["connected_for_wear"] is True
+    sent = {k: v[0] for k, v in parse_qs(mocked_http.calls[0].request.body).items()}
+    assert sent["rememberToken"] == REMEMBER
+    # Only a hash of the key is stored.
+    stored = ExtensionToken.objects.get()
+    assert stored.source == ExtensionToken.BONK_REMEMBER
+    assert data["key"] not in stored.token_hash
+
+
+def test_the_remember_me_token_is_kept_for_wear_but_isnt_a_password_sign_in(client, mocked_http):
+    _session(client, mocked_http)
+
+    link = BonkAccountLink.objects.get(user__username="TestPlayer")
+    assert link.remember_status == BonkAccountLink.REMEMBER_ACTIVE
+    assert link.remember_token() == REMEMBER
+    assert link.password_proven_at is None
+
+
+def test_the_extension_never_moves_an_account_out_of_its_group(client, mocked_http):
+    """Owner (2026-11-29): taking an account back stays with a sign-in on the site."""
+    main = UserFactory(username="AliceMain")
+    player = UserFactory(username="TestPlayer")
+    groups.join(main, player)
+
+    _session(client, mocked_http)
+
+    player.refresh_from_db()
+    main.refresh_from_db()
+    assert player.account_group_id is not None
+    assert player.account_group_id == main.account_group_id
+
+
+def test_a_revoked_remember_me_token_is_refused(client, mocked_http):
+    mocked_http.post(LOGIN_AUTO_URL, json=load_bonk_fixture("login_auto_not_found"))
+
+    response = _post(client, "session/", {"remember_token": REMEMBER})
+
+    assert response.status_code == 401
+    assert response.json()["error"] == "remember_token_rejected"
+    assert not ExtensionToken.objects.exists()
+
+
+@pytest.mark.parametrize("token", ["", "short", "x" * 300, "has\nnewline" * 3, 12345])
+def test_something_that_isnt_a_remember_me_token_never_reaches_bonk(client, mocked_http, token):
+    response = _post(client, "session/", {"remember_token": token})
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_remember_token"
+    assert len(mocked_http.calls) == 0
+
+
+def test_during_bonks_pause_nothing_is_sent(client, mocked_http):
+    """bonk.io's login pause stops every script (docs/bonk/login-rate-limit.md)."""
+    rate_limit_cooldowns.for_script(LOGIN_SCRIPT).start(600)
+    try:
+        response = _post(client, "session/", {"remember_token": REMEMBER})
+    finally:
+        rate_limit_cooldowns.reset()
+
+    assert response.status_code == 503
+    assert response.json()["error"] == "paused"
+    assert response.json()["retry_after"] > 0
+    assert len(mocked_http.calls) == 0
+
+
+def test_a_staff_account_cant_be_reached_by_a_bonk_name(client, mocked_http):
+    UserFactory(username="TestPlayer", is_staff=True)
+
+    response = _session(client, mocked_http)
+
+    assert response.status_code == 403
+    assert response.json()["error"] == "protected_account"
+    assert not ExtensionToken.objects.exists()
+
+
+# ── On the site: the connect code ───────────────────────────────────────
+
+
+def _signed_in(client, user, *, code_only=False):
+    client.force_login(user)
+    if code_only:
+        session = client.session
+        session[groups.CODE_ONLY_KEY] = [user.pk]
+        session.save()
+
+
+def _code_from_page(client) -> str:
+    response = client.post("/extension/connect/")
+    assert response.status_code == 200
+    return response.context["code"].code
+
+
+def test_the_connect_page_hands_over_a_code_that_gets_a_key(client):
+    alice = UserFactory(username="Alice")
+    _signed_in(client, alice)
+    code = _code_from_page(client)
+
+    response = _post(Client(), "connect/", {"code": code})
+
+    assert response.status_code == 201
+    assert response.json()["data"]["account"] == "Alice"
+    assert ExtensionToken.objects.get().source == ExtensionToken.SITE_CONNECT
+
+
+def test_a_code_works_once(client):
+    _signed_in(client, UserFactory(username="Alice"))
+    code = _code_from_page(client)
+    _post(Client(), "connect/", {"code": code})
+
+    again = _post(Client(), "connect/", {"code": code})
+
+    assert again.status_code == 400
+    assert again.json()["error"] == "invalid_code"
+    assert ExtensionToken.objects.count() == 1
+
+
+def test_a_code_expires(client):
+    _signed_in(client, UserFactory(username="Alice"))
+    code = _code_from_page(client)
+    ExtensionConnectCode.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+
+    response = _post(Client(), "connect/", {"code": code})
+
+    assert response.status_code == 410
+    assert response.json()["error"] == "code_expired"
+
+
+def test_a_new_code_cancels_the_last(client):
+    _signed_in(client, UserFactory(username="Alice"))
+    first = _code_from_page(client)
+    _code_from_page(client)
+
+    assert _post(Client(), "connect/", {"code": first}).json()["error"] == "invalid_code"
+
+
+def test_a_room_code_sign_in_cant_connect_the_extension(client):
+    """A room code can be relayed: it isn't the account's own proof (ADR 0026)."""
+    alice = UserFactory(username="Alice")
+    _signed_in(client, alice, code_only=True)
+
+    response = client.post("/extension/connect/")
+
+    assert response.context["code"] is None
+    assert not ExtensionConnectCode.objects.exists()
+
+
+def test_the_connect_page_needs_a_sign_in(client):
+    response = client.get("/extension/connect/")
+
+    assert response.status_code == 302
+
+
+# ── With a key ──────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def keyed(client, mocked_http):
+    """A key for TestPlayer, and the account."""
+    key = _session(client, mocked_http).json()["data"]["key"]
+    return key, BonkUser.objects.get(username="TestPlayer")
+
+
+def test_me_names_the_account_and_its_group(client, keyed):
+    key, player = keyed
+    main = UserFactory(username="AliceMain")
+    groups.join(main, player)
+
+    response = client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}")
+
+    data = response.json()["data"]
+    assert data["account"] == "TestPlayer"
+    assert data["main"] == "AliceMain"
+    assert sorted(data["group"]) == ["AliceMain", "TestPlayer"]
+
+
+@pytest.mark.parametrize(
+    "header", ["", "Bearer ", "Bearer bvx_nope", "Bearer not-a-key", "Basic abc"]
+)
+def test_no_or_a_wrong_key_is_refused(client, header):
+    response = client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=header)
+
+    assert response.status_code == 401
+    assert response.json()["error"] == "unauthorized"
+
+
+def test_signing_out_ends_the_key(client, keyed):
+    key, _ = keyed
+
+    assert _post(client, "signout/", key=key).status_code == 200
+    assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 401
+
+
+def test_wear_puts_a_skin_on_the_key_s_account(client, keyed, mocked_http):
+    key, player = keyed
+    skin = SkinFactory()
+    mocked_http.post(AVATAR_URL, json={"r": "success"})
+
+    response = _post(client, "wear/", {"skin_id": skin.pk}, key=key)
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["account"] == "TestPlayer"
+    assert response.json()["data"]["skin_id"] == skin.pk
+
+
+def test_wear_on_an_account_not_connected_for_wear(client):
+    alice = UserFactory(username="Alice")
+    _signed_in(client, alice)
+    key = _post(Client(), "connect/", {"code": _code_from_page(client)}).json()["data"]["key"]
+
+    response = _post(Client(), "wear/", {"skin_id": SkinFactory().pk}, key=key)
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "not_connected"
+
+
+@pytest.mark.parametrize("body", [{}, {"skin_id": "1"}, {"skin_id": True}, {"skin_id": -1}])
+def test_wear_needs_a_skin_id(client, keyed, body):
+    key, _ = keyed
+
+    assert _post(client, "wear/", body, key=key).json()["error"] == "invalid_skin"
+
+
+def test_wear_shares_the_site_s_per_account_limit(client, keyed, mocked_http):
+    key, _ = keyed
+    skin = SkinFactory()
+    mocked_http.post(AVATAR_URL, json={"r": "success"})
+
+    codes = [_post(client, "wear/", {"skin_id": skin.pk}, key=key).status_code for _ in range(3)]
+
+    assert codes[-1] == 429
+
+
+# ── Off, and Settings ───────────────────────────────────────────────────
+
+
+def test_everything_is_off_until_enabled(client, settings, keyed):
+    key, player = keyed
+    settings.EXTENSION_API_ENABLED = False
+
+    assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 404
+    client.force_login(player)
+    assert client.get("/extension/connect/").status_code == 404
+
+
+def test_settings_lists_and_signs_out_an_extension(client, keyed):
+    key, player = keyed
+    client.force_login(player)
+
+    page = client.get("/settings/profile/")
+    assert b"Bonkverse extension" in page.content
+    token = ExtensionToken.objects.get()
+    client.post("/accounts/extension/remove/", {"token": token.pk, "next": "/settings/profile/"})
+
+    assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 401
+
+
+def test_settings_cant_sign_out_someone_else_s_extension(client, keyed):
+    key, _ = keyed
+    other = UserFactory(username="Mallory")
+    client.force_login(other)
+
+    client.post("/accounts/extension/remove/", {"token": ExtensionToken.objects.get().pk})
+
+    assert Client().get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 200

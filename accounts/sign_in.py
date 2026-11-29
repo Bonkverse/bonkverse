@@ -460,7 +460,7 @@ def site_account_for(username: BonkUsername, bonk_id: int | None = None) -> Bonk
 
 
 def link_bonk_player(
-    user: BonkUser, result: BonkLoginResult, *, remember: bool = False
+    user: BonkUser, result: BonkLoginResult, *, remember: bool = False, proof: bool = True
 ) -> BonkAccountLink:
     """Create or refresh the BonkPlayer and its link to the site account.
 
@@ -468,6 +468,11 @@ def link_bonk_player(
     the real identity), its XP and worn skin (the active slot's) are recorded
     when the reply has them, and the link stores its tokens through the
     token broker (bonk_tokens.store_login).
+
+    With `proof=False` (the extension's remember-me sign-in, ADR 0029) the
+    link isn't marked as a password sign-in and an imported Discord link
+    stays: the extension recognizes the account but never changes who holds
+    it; that stays with a sign-in on the site.
     """
     adopt_replay_names({result.bonk_id: result.username.value})
     player, created = BonkPlayer.objects.get_or_create(
@@ -494,13 +499,14 @@ def link_bonk_player(
             "scopes": {"friends": True},
             "active": True,
             # A password login: the account's level (XP) is known now.
-            "password_proven_at": timezone.now(),
+            **({"password_proven_at": timezone.now()} if proof else {}),
         },
     )
     bonk_tokens.store_login(link, result, remember=remember)
     record_worn_skin(result.bonk_id, result.skin_code, WornSkinSource.LOGIN)
     forget_user_skin(user)
-    discord_link.end_imported_link(user)
+    if proof:
+        discord_link.end_imported_link(user)
     return link
 
 

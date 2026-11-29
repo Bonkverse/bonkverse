@@ -27,6 +27,8 @@ Names are in the `accounts` namespace (`app_name` in `accounts/urls.py`): `{% ur
 | `/accounts/show-on-profiles/` | `show_on_profiles` | POST `show=1/0`: "Also plays as…" on the group's profiles (main signed in here) |
 | `/accounts/discord/code/` | `discord_code` | POST: a one-time code for BonxBot's `/connect`, shown once in Settings (main signed in here; ADR 0028) |
 | `/accounts/discord/disconnect/` | `discord_disconnect` | POST: unlink the person's Discord account (main signed in here) |
+| `/extension/connect/` | `extension_connect` | GET: connect the Bonkverse extension on this browser; POST: a one-time code the page hands to the extension (own proof, not a room code; ADR 0029) |
+| `/accounts/extension/remove/` | `remove_extension_token` | POST: sign one of this account's extensions out (Settings) |
 
 ## A person's bonk.io accounts (groups)
 
@@ -44,6 +46,10 @@ RFC-0003 phase 5, [ADR 0023](../adr/0023-account-groups-of-site-accounts.md), `a
 - **Level 5 to vote:** `bonk_level(user)` reads the XP stored at the account's last sign-in.
 - **Privacy:** per account; "Apply these to all my accounts" (`players` settings) and "Also plays as…" (`AccountGroup.show_on_profiles`, `/accounts/show-on-profiles/`, `shown_alongside(user)` on profiles) need the main signed in on this browser (`main_signed_in_here`).
 - `manage.py group_linked_accounts` (dry run; `--run`) converts site accounts that hold links to several bonk.io accounts, from before groups: each link moves to its own account's site account, all in one group, main = the most recently connected.
+
+## The Bonkverse extension (RFC-0007 phase 3, ADR 0029)
+
+The extension signs in by itself when the player is signed in on bonk.io with "remember me": it sends bonk.io's remember-me token to `POST /api/ext/v1/session/` (`public_api/views/extension.py`), the site checks it with login_auto.php, finds or makes the account like a password login, keeps the token for Wear and gives the extension its own key (`ExtensionToken`, only a hash stored). Otherwise `/extension/connect/` makes a one-time code (10 minutes, once) that the page hands to the extension. A key may read `me/`, `wear/` on its account (same limits as Wear) and `signout/`. The extension only recognizes accounts: it never moves one between groups. Off until the extension ships (`EXTENSION_API_ENABLED`).
 
 ## Discord (phase 7, ADR 0028)
 
@@ -116,6 +122,7 @@ accounts/
   used_here.py          # add accounts used on this browser to your group
   link_claims.py        # what claims share: per-name limit, name checks, ClaimProblem
   discord_link.py       # the Discord link: /connect codes, whois, switch (ADR 0028)
+  extension.py          # the extension's keys: remember-me exchange, connect codes, me (ADR 0029)
   discord_import.py     # once: BonxBot's links into groups (import_bonxbot_links)
   retire_friend_requests.py  # one-off: take back what friend requests gave (ADR 0024)
   tasks.py              # end_other_sessions
@@ -142,6 +149,8 @@ accounts/
 | `DiscordLink` | `accounts_discordlink` | A person's Discord account (ADR 0028): `discord_user_id` (unique), `discord_name`, `account` (the anchor, the main when linked; the person is its group), `active` (which account Discord actions use; unset = the main), `source` (connect/import). One per person |
 | `DiscordImportConflict` | `accounts_discordimportconflict` | A BonxBot link the import left alone (ADR 0028): `discord_user_id`, `bonk_username`, `reason` (needs_connect, other_discord, staff_account, invalid_name), `site_account`, `resolved_at` (admin action "Mark resolved") |
 | `DiscordConnectCode` | `accounts_discordconnectcode` | A one-time `/connect` code: `account`, `code_hash` (HMAC), `expires_at` (10 min), `used_at` |
+| `ExtensionToken` | `accounts_extensiontoken` | The extension's key for an account (ADR 0029): `user`, `token_hash` (SHA-256), `source` (bonk_remember/site_connect), `label` (rough browser name), `created_at`, `last_used_at`, `revoked_at` |
+| `ExtensionConnectCode` | `accounts_extensionconnectcode` | A one-time code from the connect page: `account`, `code_hash` (HMAC), `expires_at` (10 min), `used_at` |
 | `TrustedDevice` | `accounts_trusteddevice` | A browser where the group's main signed in: `group`, `device_hash` (SHA-256 of the `bv_device` cookie), `label`, `created_at`, `last_used_at` |
 | `UserEvent` | `skins_userevent` | The event log: one row per thing a person (or the site for them) did. Written only by `log_event`. Moved from `skins` in 5.6c, no data moved (`accounts.0003`, `skins.0035`) |
 | `BonkAccountLink` | `skins_bonkaccountlink` | A site account ↔ a `players.BonkPlayer`, with the bonk.io session token from the latest login, encrypted (`encrypt_token()` / `bonk_token()`, [ADR 0016](../adr/0016-bonk-tokens-encrypted-at-rest.md)), when it stops being usable (`token_expires_at`, from the token's `exp`; `bonk_token()` returns None after it) the account's active slot (`active_slot`), and with "Keep me connected" bonk.io's remember-me token, encrypted the same way (`remember_token_encrypted`, `remember_token()`; `remember_status`: none, active or revoked; `last_refreshed_at`) |

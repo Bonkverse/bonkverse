@@ -217,6 +217,10 @@ ONE_CLICK_SIGN_IN_DAYS = int(os.getenv("ONE_CLICK_SIGN_IN_DAYS", "30"))
 # BonxBot's /connect uses the site's links (RFC-0003 phase 7, PR 3); the bot
 # API works either way.
 DISCORD_CONNECT_ENABLED = os.getenv("DISCORD_CONNECT_ENABLED", "") == "1"
+# The Bonkverse extension's sign-in (/api/ext/v1/, the connect page and the
+# Settings card; accounts/extension.py, ADR 0029). Off until the extension
+# that uses it ships.
+EXTENSION_API_ENABLED = os.getenv("EXTENSION_API_ENABLED", "") == "1"
 
 # Room-code sign-in (experimental, ADR 0026): the room service (roombot/)
 # hosts a bonk.io room where the person types a code shown on Bonkverse. Off
@@ -561,6 +565,11 @@ RATE_LIMITS = {
         # BonxBot's read endpoints (/api/bot/, public_api/views/bot.py). One
         # counter for the bot's one IP, shared by every Discord user it serves.
         "bot": "300/m",
+        # The Bonkverse extension (/api/ext/v1/, public_api/views/extension.py),
+        # per IP. extension_signin covers the two ways a key is made: each
+        # remember-me exchange is one login_auto.php call to bonk.io.
+        "extension": "120/m",
+        "extension_signin": "10/h",
         "api_bulk_partner": "30/m",
         "api_auth_fail": "20/m",
     }.items()

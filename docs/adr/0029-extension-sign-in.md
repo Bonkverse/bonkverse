@@ -1,0 +1,60 @@
+# ADR 0029: The extension signs in with bonk.io's remember-me token or a code from the site
+
+**Status:** accepted, 2026-11-29 (owner). RFC-0007 phase 3, PR 1 (site).
+The extension side is PR 2; "Continue as" on the login page is PR 3. Off
+until the extension ships (`EXTENSION_API_ENABLED`).
+
+**Context.** The Bonkverse extension runs on bonk.io and needs to know whose
+Bonkverse account it plays for (stats now, uploads in phase 5, Wear). A
+player shouldn't have to learn anything new: most are already signed in on
+bonk.io with "remember me", and bonk.io's remember-me token proves the
+account as well as a password does (login_auto.php names its owner).
+
+**Decision.**
+
+- **Automatic.** The extension reads bonk.io's `rememberToken` cookie (an
+  isolated content script; page scripts never see it) and sends it once to
+  `POST /api/ext/v1/session/`. The site checks it with login_auto.php
+  (doesn't count toward bonk.io's login limit, doesn't rotate the token;
+  nothing is sent during a login pause), finds or makes the site account as
+  a password login does (`site_account_for`; staff and password-holding
+  accounts are protected), links it to the bonk.io account and keeps the
+  remember-me token for Wear through the token broker (ADR 0022).
+- **Otherwise, connect on the site.** `/extension/connect/` (signed in by the
+  account's own proof: a room code alone doesn't count, ADR 0026) makes a
+  one-time code: 8 characters, 10 minutes, once, stored as an HMAC, a new
+  one cancels the last (the Discord link's rules, ADR 0028). The page hands
+  it to the extension's content script on bonkverse.io with `postMessage`
+  (this window only); it's never shown to type. The extension redeems it at
+  `POST /api/ext/v1/connect/`.
+- **The key.** Either way the extension gets its own key (`bvx_` + 32 random
+  bytes), shown once; only its SHA-256 is stored (`ExtensionToken`, with
+  how it was made, a rough browser name, created and last used). Requests
+  send it as `Authorization: Bearer`. The background script calls with the
+  extension's host permission: no cookies, no CSRF, no CORS headers.
+- **What a key may do** (owner): `GET me/` (the account, its main and
+  group, whether Wear can use it), `POST wear/` (a Bonkverse skin on that
+  account, with its stored bonk.io token, the site's Wear code and the same
+  per-account limits as Wear and BonxBot's /equip), `POST signout/`.
+  Settings lists the account's extensions and signs any of them out.
+- **The extension only recognizes the account** (owner, 2026-11-29). Its
+  remember-me sign-in isn't recorded as a password sign-in and never moves
+  an account between groups or takes one back from a group it joined by
+  room code: that stays with a sign-in on the site, where the browser can
+  be recognized as the group's own. So it can't pull a person's own
+  room-code alt out of their group.
+- **Rate limits.** `extension_signin` (10 an hour per IP) for making keys;
+  `extension` (120 a minute per IP) for the rest; wears count per account.
+
+**Consequences.**
+
+- Most players are connected without doing anything; the rest press one
+  button on bonkverse.io.
+- A stolen key works until it's signed out in Settings, like a stolen
+  remember-me token works on bonk.io until that player logs out there.
+  The key can identify the account and wear skins; it can't sign in to the
+  site, change groups or read anything private.
+- A remember-me token reaches Bonkverse only from the player's own browser,
+  through the extension they installed, and is kept encrypted (ADR 0016).
+- "Continue as {name}" on the login page (PR 3) will use these keys to sign
+  in on the site with one click; that sign-in decides about groups.

@@ -17,7 +17,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -29,6 +29,7 @@ from core.ratelimits import limit
 from players import selectors as player_selectors
 
 from . import (
+    extension,
     discord_link,
     appearance,
     bot_check,
@@ -608,3 +609,43 @@ def api_switch_account(request):
 
 def _own_origins(request) -> set[str]:
     return set(settings.CORS_ALLOWED_ORIGINS) | {f"{request.scheme}://{request.get_host()}"}
+
+
+# ── The Bonkverse extension (accounts/extension.py, ADR 0029) ─────────
+
+
+@login_required
+@limit("write", method="POST")
+def extension_connect(request):
+    """Connect the Bonkverse extension on this browser. GET: the page.
+    POST: a one-time code, handed to the extension by the page's script
+    (never shown to type anywhere). 404 while the extension sign-in is off."""
+    if not settings.EXTENSION_API_ENABLED:
+        raise Http404
+    code = None
+    if request.method == "POST":
+        try:
+            code = extension.make_connect_code(request)
+        except groups.NotAllowed as refusal:
+            messages.error(request, refusal.message)
+    return render(
+        request,
+        "accounts/extension_connect.html",
+        {
+            "code": code,
+            "can_connect": extension.signed_in_by_own_proof(request),
+            "minutes": extension.CODE_MINUTES,
+        },
+    )
+
+
+@login_required
+@require_POST
+@limit("write")
+def remove_extension_token(request):
+    """Settings: sign one of this account's extensions out."""
+    if extension.revoke_from_settings(request, _account_id(request.POST.get("token"))):
+        messages.success(request, "That extension is signed out.")
+    else:
+        messages.error(request, "That extension was already signed out.")
+    return redirect(_back(request))

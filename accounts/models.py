@@ -479,3 +479,44 @@ class DiscordImportConflict(models.Model):
 
     def __str__(self):
         return f"{self.bonk_username} ({self.get_reason_display()})"
+
+
+class ExtensionToken(models.Model):
+    """The Bonkverse extension's key for one account (accounts/extension.py,
+    ADR 0029). Made from bonk.io's remember-me token (the player is signed in
+    on bonk.io in that browser) or from a connect code made on the site.
+    Only a SHA-256 of the random key is stored; the extension keeps the key."""
+
+    BONK_REMEMBER = "bonk_remember"  # proven by bonk.io's remember-me token
+    SITE_CONNECT = "site_connect"  # a connect code from a site sign-in
+    SOURCES = [
+        (BONK_REMEMBER, "Signed in on bonk.io"),
+        (SITE_CONNECT, "Connected on Bonkverse"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="extension_tokens"
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    source = models.CharField(max_length=16, choices=SOURCES)
+    label = models.CharField(max_length=80, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"Extension token {self.pk} ({self.source})"
+
+
+class ExtensionConnectCode(models.Model):
+    """A one-time code the connect page hands to the extension
+    (accounts/extension.py): made by an account signed in on that browser by
+    its own proof. Stored as an HMAC; good for CODE_MINUTES, once."""
+
+    account = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    code_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
