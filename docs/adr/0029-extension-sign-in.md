@@ -54,13 +54,17 @@ account as well as a password does (login_auto.php names its owner).
   turn it back on.
 - **Signing out holds.** The extension's sign-out and Settings' "Sign out"
   mark that install (`signed_out`): its remember-me token can't sign it
-  back in (`signed_out` 403) until the connect page does. An account keeps
-  at most 20 live keys (signing in past that ends the oldest); ended keys
-  are cleared after 90 days.
+  back in (`signed_out` 403) until the connect page does. The extension
+  remembers the sign-out and stops calling `session/` (each call costs a
+  login_auto.php call before the site knows whose token it is). An account
+  keeps at most 20 live keys (signing in past that ends the oldest; idle
+  keys end first); ended keys are cleared after 90 days, but a sign-out
+  mark stays until that install signs in through the connect page.
 - **Rate limits.** `extension_signin` (30 an hour per IP) for making keys;
-  `extension_signin_all` (240 an hour for the whole site) on `session/`, so
-  junk tokens from many IPs can't spend the login_auto.php budget and pause
-  Wear and the friend sign-in; `extension` (120 a minute per IP) for the
+  `extension_signin_all` (1200 an hour for the whole site, counted only for
+  well-formed `session/` calls just before bonk.io; `busy` 503 when spent),
+  so junk tokens from many IPs can't spend the login_auto.php budget and
+  pause Wear and the friend sign-in; `extension` (120 a minute per IP) for the
   rest; wears count per account.
 
 **Consequences.**

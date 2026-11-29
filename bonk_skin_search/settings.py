@@ -573,9 +573,10 @@ RATE_LIMITS = {
         "extension": "120/m",
         "extension_signin": "30/h",
         # session/ for the whole site: a cap on login_auto.php calls from
-        # anyone, so junk tokens from many IPs can't spend bonk.io's budget
-        # (and its pause) that Wear and the friend sign-in need.
-        "extension_signin_all": "240/h",
+        # anyone, counted only for well-formed requests just before bonk.io,
+        # so junk tokens from many IPs can't spend bonk.io's budget (and its
+        # pause) that Wear and the friend sign-in need. Room for launch day.
+        "extension_signin_all": "1200/h",
         "api_bulk_partner": "30/m",
         "api_auth_fail": "20/m",
     }.items()

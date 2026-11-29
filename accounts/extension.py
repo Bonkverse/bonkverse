@@ -38,10 +38,11 @@ import logging
 import math
 import secrets
 from dataclasses import dataclass
+from collections.abc import Callable
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 
 from integrations.bonk_api import LOGIN_AUTO_SCRIPT, BonkError, get_client, rate_limit_cooldowns
@@ -130,8 +131,15 @@ def _issue(user: BonkUser, source: str, user_agent: str, install_id: str) -> Iss
         # after one ended) replaces its own old rows, sign-out mark
         # included; never another device's.
         mine.filter(install_id=install_id).delete()
-        # Ended keys stay a while for the record, then go.
-        mine.filter(revoked_at__lt=now - timedelta(days=KEY_IDLE_DAYS), signed_out=False).delete()
+        # Keys idle past KEY_IDLE_DAYS no longer work: end them, so they don't
+        # count toward MAX_LIVE_KEYS.
+        cutoff = now - timedelta(days=KEY_IDLE_DAYS)
+        mine.filter(revoked_at__isnull=True, created_at__lt=cutoff).filter(
+            models.Q(last_used_at__isnull=True) | models.Q(last_used_at__lt=cutoff)
+        ).update(revoked_at=now)
+        # Ended keys stay a while for the record, then go. A sign-out mark
+        # stays until that install signs in through the connect page.
+        mine.filter(revoked_at__lt=cutoff, signed_out=False).delete()
         live = list(
             mine.filter(revoked_at__isnull=True)
             .order_by("-created_at")
@@ -154,7 +162,11 @@ def _issue(user: BonkUser, source: str, user_agent: str, install_id: str) -> Iss
 
 
 def exchange_remember_token(
-    remember_token: str, *, user_agent: str = "", install_id: str = ""
+    remember_token: str,
+    *,
+    user_agent: str = "",
+    install_id: str = "",
+    spend_budget: Callable[[], int | None] = lambda: None,
 ) -> Issued:
     """A key for the bonk.io account a remember-me token belongs to.
 
@@ -166,7 +178,8 @@ def exchange_remember_token(
     Raises:
         ExtensionProblem: no install id (invalid_install_id), the person
             signed this install out (signed_out: only the connect page signs
-            it back in), not a token (invalid_remember_token), bonk.io
+            it back in), not a token (invalid_remember_token), the site-wide
+            cap on sign-ins is spent (busy, with retry_after), bonk.io
             didn't accept it (remember_token_rejected), bonk.io is limiting
             Bonkverse (paused, with retry_after), bonk.io can't be reached
             (unavailable), or the name belongs to a protected site account
@@ -177,6 +190,13 @@ def exchange_remember_token(
     if not (REMEMBER_TOKEN_MIN <= len(token) <= REMEMBER_TOKEN_MAX) or not token.isprintable():
         raise ExtensionProblem(
             "invalid_remember_token", 400, "That isn't a bonk.io remember-me token."
+        )
+    # Counted only now, once the request is well formed: junk can't use up
+    # the site-wide cap on login_auto.php calls.
+    wait = spend_budget()
+    if wait:
+        raise ExtensionProblem(
+            "busy", 503, "Lots of people are signing in. Try again soon.", retry_after=wait
         )
     result = get_client().login_auto(token)
     if not result.ok:
@@ -289,11 +309,21 @@ def redeem_connect_code(code: str, *, user_agent: str = "", install_id: str = ""
     if len(_normalize(code)) != CODE_LENGTH:
         raise ExtensionProblem("invalid_code", 400, "That isn't a Bonkverse code.")
     now = timezone.now()
+    code_hash = _code_hash(code)
     with transaction.atomic():
+        # The account row first, then the code: the same order as
+        # make_connect_code, so making and using a code at once can't deadlock.
+        account_id = (
+            ExtensionConnectCode.objects.filter(code_hash=code_hash)
+            .values_list("account_id", flat=True)
+            .first()
+        )
+        if account_id is not None:
+            BonkUser.objects.select_for_update().get(pk=account_id)
         found = (
             ExtensionConnectCode.objects.select_for_update(of=("self",))
             .select_related("account")
-            .filter(code_hash=_code_hash(code))
+            .filter(code_hash=code_hash)
             .first()
         )
         if found is None or found.used_at is not None:

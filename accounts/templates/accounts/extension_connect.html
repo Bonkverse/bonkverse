@@ -24,7 +24,7 @@
       </p>
       <p id="ext-connect-missing" class="bv-notice bv-notice--danger" role="status" hidden>
         <i data-lucide="puzzle" aria-hidden="true"></i>
-        <span>The Bonkverse extension didn't answer. Check it's installed and turned on for bonkverse.io, then reload this page.</span>
+        <span>The Bonkverse extension didn't answer. Check it's installed and turned on for bonkverse.io, then <a href="{% url 'accounts:extension_connect' %}">try again</a>.</span>
       </p>
     </div>
   {% elif can_connect %}

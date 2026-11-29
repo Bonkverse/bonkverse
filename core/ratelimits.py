@@ -32,15 +32,6 @@ def _rate_for(tier: str):
     return rate
 
 
-def everyone(group, request) -> str:
-    """A rate-limit key shared by every visitor: `@limit(tier, key=EVERYONE)`
-    caps a view for the whole site, e.g. calls that spend bonk.io budget."""
-    return "everyone"
-
-
-EVERYONE = "core.ratelimits.everyone"
-
-
 def limit(tier: str, *, method=ALL, key="ip", group: str | None = None):
     """Rate-limit a view using a named tier from settings.RATE_LIMITS.
 

@@ -139,6 +139,18 @@ def test_an_extension_sign_in_keeps_an_earlier_password_sign_in(client, mocked_h
     assert link.password_proven_at == proven
 
 
+def test_an_extension_sign_in_leaves_an_existing_link_as_it_is(client, mocked_http):
+    player = UserFactory(username="TestPlayer")
+    bonk_player = BonkPlayerFactory(bonk_id=1234567, username="TestPlayer")
+    link = connect_bonk(Client(), player, player=bonk_player)
+    BonkAccountLink.objects.filter(pk=link.pk).update(active=False, scopes={"friends": False})
+
+    _session(client, mocked_http)
+
+    link.refresh_from_db()
+    assert (link.active, link.scopes) == (False, {"friends": False})
+
+
 def test_an_extension_sign_in_keeps_a_discord_link_imported_from_bonxbot(client, mocked_http):
     """Only the owner's own proof ends an import (discord_link.end_imported_link)."""
     player = UserFactory(username="TestPlayer")
@@ -191,14 +203,19 @@ def test_the_whole_site_s_sign_ins_are_capped(client, mocked_http, settings):
     settings.RATE_LIMITS = {**settings.RATE_LIMITS, "extension_signin_all": "2/h"}
     mocked_http.post(LOGIN_AUTO_URL, json=_auto_answer())
 
-    codes = [
-        _post(
-            client, "session/", {"remember_token": REMEMBER}, REMOTE_ADDR=f"203.0.113.{n}"
-        ).status_code
+    junk = [
+        _post(client, "session/", {"remember_token": "short"}, REMOTE_ADDR=f"198.51.100.{n}")
+        for n in range(5)
+    ]
+    answers = [
+        _post(client, "session/", {"remember_token": REMEMBER}, REMOTE_ADDR=f"203.0.113.{n}")
         for n in range(3)
     ]
 
-    assert codes == [201, 201, 429]
+    assert {r.status_code for r in junk} == {400}  # junk doesn't spend the cap
+    assert [r.status_code for r in answers] == [201, 201, 503]
+    assert answers[2].json()["error"] == "busy"
+    assert answers[2].json()["retry_after"] > 0
     assert len(mocked_http.calls) == 2
 
 
@@ -225,6 +242,24 @@ def test_an_account_keeps_at_most_20_live_keys(client, mocked_http, monkeypatch)
     assert ExtensionToken.objects.filter(revoked_at__isnull=True).count() == 3
     assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {keys[0]}").status_code == 401
     assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {keys[3]}").status_code == 200
+
+
+def test_idle_keys_don_t_count_toward_the_cap(client, mocked_http, monkeypatch):
+    from accounts import extension
+
+    monkeypatch.setattr(extension, "MAX_LIVE_KEYS", 2)
+    _session(client, mocked_http, install_id="install-idle-0001")
+    ExtensionToken.objects.update(
+        created_at=timezone.now() - timedelta(days=200),
+        last_used_at=timezone.now() - timedelta(days=100),
+    )
+    keys = [
+        _session(client, mocked_http, install_id=f"install-new-{n:04d}").json()["data"]["key"]
+        for n in range(2)
+    ]
+
+    for key in keys:
+        assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 200
 
 
 def test_ended_keys_are_cleared_after_90_days(client, mocked_http):

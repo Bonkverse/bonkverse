@@ -23,6 +23,10 @@
     if (data.type === 'bonkverse-ext:connected') { answered = true; show('ext-connect-done'); }
     if (data.type === 'bonkverse-ext:connect-failed') { answered = true; show('ext-connect-missing'); }
   });
-  window.postMessage({ type: 'bonkverse-ext:connect', code }, window.location.origin);
-  setTimeout(() => { if (!answered) show('ext-connect-missing'); }, 5000);
+  // Said again until the extension answers, in case its content script
+  // starts after this page; it uses the code once and ignores repeats.
+  const say = () => window.postMessage({ type: 'bonkverse-ext:connect', code }, window.location.origin);
+  say();
+  const again = setInterval(() => { if (answered) clearInterval(again); else say(); }, 500);
+  setTimeout(() => { clearInterval(again); if (!answered) show('ext-connect-missing'); }, 5000);
 })();

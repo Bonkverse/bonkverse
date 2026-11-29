@@ -24,7 +24,8 @@ or bad key), method_not_allowed 405, rate_limited 429; session and
 connect: invalid_install_id 400; session: invalid_remember_token 400,
 remember_token_rejected 401, protected_account 403, signed_out 403 (the
 person signed this install out: only the connect page signs it back in;
-also when the site-wide cap is spent, rate_limited 429), paused 503
+the extension remembers it and stops calling), busy 503 (+ retry_after: the
+site-wide cap on sign-ins is spent), paused 503
 (+ retry_after), unavailable 502, rejected 502; connect: invalid_code 400,
 code_expired 410; wear: invalid_skin 400, invalid_slot 400, skin_not_found
 404, not_connected 409, wear_in_progress 429, rate_limited 429/503
@@ -49,7 +50,7 @@ from accounts.services import (
     revoke_extension,
 )
 from core.bonk import AvatarSlot
-from core.ratelimits import EVERYONE, hit, limit
+from core.ratelimits import hit, limit
 from skins.models import Skin
 from skins.services import wearing
 
@@ -104,7 +105,6 @@ def _signed_in(issued) -> object:
 
 
 @extension_endpoint("POST", keyed=False, tier="extension_signin")
-@limit("extension_signin_all", key=EVERYONE)  # after the per-IP limit
 def session(request):
     """The extension saw bonk.io's remember-me token: a key for that account."""
     body = _json_body(request)
@@ -116,6 +116,10 @@ def session(request):
             token,
             user_agent=request.headers.get("User-Agent", ""),
             install_id=body.get("install_id", ""),
+            # One counter for the whole site, spent just before bonk.io.
+            spend_budget=lambda: hit(
+                request, "extension_signin_all", group="extension_session", key="everyone"
+            ),
         )
     except ExtensionProblem as problem:
         return _problem(problem)

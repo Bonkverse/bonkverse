@@ -492,16 +492,19 @@ def link_bonk_player(
         player.xp = result.xp
         player.xp_seen_at = timezone.now()
         player.save(update_fields=["xp", "xp_seen_at", "updated_at"])
-    link, _ = BonkAccountLink.objects.update_or_create(
-        user=user,
-        bonk_player=player,
-        defaults={
-            "scopes": {"friends": True},
-            "active": True,
-            # A password login: the account's level (XP) is known now.
-            **({"password_proven_at": timezone.now()} if proof else {}),
-        },
-    )
+    fields = {"scopes": {"friends": True}, "active": True}
+    if proof:
+        # A password login: the account's level (XP) is known now.
+        link, _ = BonkAccountLink.objects.update_or_create(
+            user=user,
+            bonk_player=player,
+            defaults={**fields, "password_proven_at": timezone.now()},
+        )
+    else:
+        # Recognizing the account changes nothing on a link that exists.
+        link, _ = BonkAccountLink.objects.update_or_create(
+            user=user, bonk_player=player, defaults={}, create_defaults=fields
+        )
     bonk_tokens.store_login(link, result, remember=remember)
     record_worn_skin(result.bonk_id, result.skin_code, WornSkinSource.LOGIN)
     forget_user_skin(user)
