@@ -84,6 +84,10 @@
     "name": "bot_api:discord_connect"
   },
   {
+    "route": "api/bot/discord/linked/",
+    "name": "bot_api:discord_linked"
+  },
+  {
     "route": "api/bot/maps/decode/",
     "name": "bot_api:decode_map"
   },

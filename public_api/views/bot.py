@@ -10,7 +10,8 @@ or decoding (integrations/map_decoder.py).
     {"ok": true, "data": {...}}  /  {"ok": false, "error": "skin_not_found"}
 
 Discord (RFC-0003 phase 7, ADR 0028): POST discord/connect/ {discord_user_id,
-code, discord_name}; GET discord/<id>/?viewer=<id> (/whois); GET
+code, discord_name}; GET discord/linked/ (the replay feed: every account
+/whois NAME shows); GET discord/<id>/?viewer=<id> (/whois); GET
 discord/by-account/<username>/; POST discord/<id>/switch/ {username}; POST
 discord/<id>/disconnect/; POST discord/<id>/equip/ {skin_id, slot} (/equip: wear on
 the account Discord uses, skins/wearing.py). Errors: invalid_discord_id 400,
@@ -45,6 +46,7 @@ from accounts.services import (
     connect_discord,
     disconnect_discord,
     discord_whois,
+    discord_linked_accounts,
     discord_whois_account,
     log_event,
     site_account_for,
@@ -350,6 +352,12 @@ def discord_person(request, discord_user_id):
         return fail("invalid_discord_id", 400)
     data = discord_whois(discord_id, viewer_discord_id=_discord_id(request.GET.get("viewer")))
     return ok(data) if data else fail("not_linked", 404)
+
+
+@bot_endpoint("GET")
+def discord_linked(request):
+    """The replay feed: every linked account `/whois NAME` would show."""
+    return ok({"accounts": discord_linked_accounts()})
 
 
 @bot_endpoint("GET")

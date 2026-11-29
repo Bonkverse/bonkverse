@@ -17,6 +17,7 @@ urlpatterns = [
     path("collection/", views.collect, name="collect"),
     # Discord link (accounts/discord_link.py, ADR 0028).
     path("discord/connect/", views.discord_connect, name="discord_connect"),
+    path("discord/linked/", views.discord_linked, name="discord_linked"),
     path(
         "discord/by-account/<username:username>/",
         views.discord_by_account,
