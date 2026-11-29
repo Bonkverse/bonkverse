@@ -33,8 +33,9 @@ account as well as a password does (login_auto.php names its owner).
   send it as `Authorization: Bearer`. The background script calls with the
   extension's host permission: no cookies or CSRF involved. (Only
   Bonkverse's own sites get CORS headers, as for every route; a key is
-  needed anyway.) A key unused for 90 days stops working; the same browser
-  signing in again replaces its old key.
+  needed anyway.) A key unused for 90 days stops working. The extension
+  sends a random id it keeps for its install; the same install signing in
+  again replaces its own old key, never another device's.
 - **What a key may do** (owner): `GET me/` (the account, whether Wear can
   use it, and the person's other accounts only where the site shows them:
   to the main, or when the group shows "Also plays as…"), `POST wear/` (a Bonkverse skin on that

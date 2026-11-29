@@ -5,8 +5,11 @@ Owns: what each endpoint takes and answers; the key check
 Does not own: making or checking keys (accounts/extension.py) or Wear
 (skins/wearing.py).
 
-    POST session/            {remember_token}  → {key, account, group}   (no key needed)
-    POST connect/            {code}            → {key, account, group}   (no key needed)
+    POST session/            {remember_token, install_id?}  → {key, account, group}   (no key needed)
+    POST connect/            {code, install_id?}            → {key, account, group}   (no key needed)
+
+`install_id` is a random id the extension keeps for its install (8-64 of
+A-Z a-z 0-9 - _): the same install signing in again replaces its own key.
     GET  me/                                   → {account, main, group, connected_for_wear}
     POST wear/               {skin_id, slot?}  → {account, slot, skin_id}
     POST signout/                              → {}
@@ -99,11 +102,16 @@ def _signed_in(issued) -> object:
 @extension_endpoint("POST", keyed=False, tier="extension_signin")
 def session(request):
     """The extension saw bonk.io's remember-me token: a key for that account."""
-    token = _json_body(request).get("remember_token")
+    body = _json_body(request)
+    token = body.get("remember_token")
     if not isinstance(token, str):
         return fail("invalid_remember_token", 400)
     try:
-        issued = exchange_remember_token(token, user_agent=request.headers.get("User-Agent", ""))
+        issued = exchange_remember_token(
+            token,
+            user_agent=request.headers.get("User-Agent", ""),
+            install_id=body.get("install_id", ""),
+        )
     except ExtensionProblem as problem:
         return _problem(problem)
     return _signed_in(issued)
@@ -112,11 +120,16 @@ def session(request):
 @extension_endpoint("POST", keyed=False, tier="extension_signin")
 def connect(request):
     """The connect page handed the extension a code: a key for its account."""
-    code = _json_body(request).get("code")
+    body = _json_body(request)
+    code = body.get("code")
     if not isinstance(code, str):
         return fail("invalid_code", 400)
     try:
-        issued = redeem_extension_code(code, user_agent=request.headers.get("User-Agent", ""))
+        issued = redeem_extension_code(
+            code,
+            user_agent=request.headers.get("User-Agent", ""),
+            install_id=body.get("install_id", ""),
+        )
     except ExtensionProblem as problem:
         return _problem(problem)
     return _signed_in(issued)

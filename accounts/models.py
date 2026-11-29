@@ -500,6 +500,9 @@ class ExtensionToken(models.Model):
     token_hash = models.CharField(max_length=64, unique=True)
     source = models.CharField(max_length=16, choices=SOURCES)
     label = models.CharField(max_length=80, blank=True, default="")
+    # A random id the extension keeps for its install: the same install
+    # signing in again replaces its own key, never another device's.
+    install_id = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)

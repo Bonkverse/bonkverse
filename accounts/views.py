@@ -22,6 +22,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
 from core.bonk import fold
@@ -615,6 +616,7 @@ def _own_origins(request) -> set[str]:
 
 
 @login_required
+@never_cache  # the POST answer carries a live one-time code
 @limit("write", method="POST")
 def extension_connect(request):
     """Connect the Bonkverse extension on this browser. GET: the page.

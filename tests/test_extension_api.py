@@ -49,9 +49,9 @@ def _post(client, path, body=None, key=None):
     )
 
 
-def _session(client, mocked_http, **answer):
+def _session(client, mocked_http, install_id="install-aaaa-1111", **answer):
     mocked_http.post(LOGIN_AUTO_URL, json=_auto_answer(**answer))
-    return _post(client, "session/", {"remember_token": REMEMBER})
+    return _post(client, "session/", {"remember_token": REMEMBER, "install_id": install_id})
 
 
 # ── Automatic: bonk.io's remember-me token ──────────────────────────────
@@ -112,6 +112,43 @@ def test_a_player_who_kept_no_remember_me_token_isnt_switched_back_on(client, mo
     assert link.remember_status == BonkAccountLink.REMEMBER_NONE
     assert link.remember_token() is None
     assert link.bonk_token() not in (None, "old")
+
+
+def test_wear_turned_off_in_settings_stays_off(client, mocked_http):
+    """Disconnect in Settings leaves the link keeping no remember-me token."""
+    from accounts import bonk_tokens
+
+    player = UserFactory(username="TestPlayer")
+    bonk_player = BonkPlayerFactory(bonk_id=1234567, username="TestPlayer")
+    link = connect_bonk(Client(), player, player=bonk_player, remember_token="k" * 40)
+    mocked_http.post(
+        "https://bonk2.io/scripts/login_clearauto.php",
+        json=load_bonk_fixture("login_clearauto_success"),
+    )
+    bonk_tokens.disconnect(link)
+
+    _session(client, mocked_http)
+
+    link.refresh_from_db()
+    assert link.remember_status == BonkAccountLink.REMEMBER_NONE
+
+
+def test_another_device_with_the_same_browser_keeps_its_key(client, mocked_http):
+    """Two computers both "Firefox on Windows": neither signs the other out."""
+    first = _session(client, mocked_http, install_id="install-aaaa-1111").json()["data"]["key"]
+    _session(client, mocked_http, install_id="install-bbbb-2222")
+
+    assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {first}").status_code == 200
+    assert ExtensionToken.objects.filter(revoked_at__isnull=True).count() == 2
+
+
+def test_making_keys_is_rate_limited(client, mocked_http, settings):
+    settings.RATE_LIMITS = {**settings.RATE_LIMITS, "extension_signin": "2/h"}
+    mocked_http.post(LOGIN_AUTO_URL, json=_auto_answer())
+
+    codes = [_post(client, "session/", {"remember_token": REMEMBER}).status_code for _ in range(3)]
+
+    assert codes == [201, 201, 429]
 
 
 def test_the_same_browser_signing_in_again_replaces_its_key(client, mocked_http):
@@ -291,14 +328,24 @@ def test_the_main_s_key_names_the_group(client):
     assert sorted(data["group"]) == ["AliceAlt", "AliceMain"]
 
 
-def test_a_key_unused_for_90_days_stops_working(client, keyed):
-    key, _ = keyed
+def test_a_key_unused_for_90_days_stops_working_and_leaves_settings(client, keyed):
+    key, player = keyed
     ExtensionToken.objects.update(
         last_used_at=timezone.now() - timedelta(days=91),
         created_at=timezone.now() - timedelta(days=200),
     )
 
     assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 401
+    client.force_login(player)
+    assert b"Not signed in anywhere" in client.get("/settings/profile/").content
+
+
+def test_the_connect_page_s_code_is_never_cached(client):
+    _signed_in(client, UserFactory(username="Alice"))
+
+    response = client.post("/extension/connect/")
+
+    assert "no-store" in response["Cache-Control"]
 
 
 @pytest.mark.parametrize(

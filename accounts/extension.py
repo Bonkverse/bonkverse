@@ -97,18 +97,36 @@ def _key_hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def _issue(user: BonkUser, source: str, user_agent: str) -> Issued:
-    key = KEY_PREFIX + secrets.token_urlsafe(KEY_BYTES)
-    label = label_for(user_agent)[:80]
-    if source == ExtensionToken.BONK_REMEMBER:
-        # The same browser signing in again (a reinstall, cleared storage)
-        # replaces its old key instead of adding a line to Settings.
-        ExtensionToken.objects.filter(
-            user=user, source=source, label=label, revoked_at__isnull=True
-        ).update(revoked_at=timezone.now())
-    token = ExtensionToken.objects.create(
-        user=user, token_hash=_key_hash(key), source=source, label=label
+def _install_id(value) -> str:
+    """The extension's install id: up to 64 letters, digits, - and _."""
+    text = value if isinstance(value, str) else ""
+    return (
+        text
+        if 8 <= len(text) <= 64
+        and all(ch.isalnum() or ch in "-_" for ch in text)
+        and text.isascii()
+        else ""
     )
+
+
+def _issue(user: BonkUser, source: str, user_agent: str, install_id: str = "") -> Issued:
+    key = KEY_PREFIX + secrets.token_urlsafe(KEY_BYTES)
+    install_id = _install_id(install_id)
+    with transaction.atomic():
+        if install_id:
+            # The same install signing in again (cleared storage, a new
+            # sign-in after one ended) replaces its own old key, never
+            # another device's.
+            ExtensionToken.objects.filter(
+                user=user, install_id=install_id, revoked_at__isnull=True
+            ).update(revoked_at=timezone.now())
+        token = ExtensionToken.objects.create(
+            user=user,
+            token_hash=_key_hash(key),
+            source=source,
+            label=label_for(user_agent)[:80],
+            install_id=install_id,
+        )
     log_event(user, "extension_connected", source=source)
     return Issued(key=key, token=token)
 
@@ -116,7 +134,9 @@ def _issue(user: BonkUser, source: str, user_agent: str) -> Issued:
 # ── Automatic: bonk.io's remember-me token ───────────────────────────
 
 
-def exchange_remember_token(remember_token: str, *, user_agent: str = "") -> Issued:
+def exchange_remember_token(
+    remember_token: str, *, user_agent: str = "", install_id: str = ""
+) -> Issued:
     """A key for the bonk.io account a remember-me token belongs to.
 
     login_auto.php tells us whose token it is. The site account is found or
@@ -156,12 +176,14 @@ def exchange_remember_token(remember_token: str, *, user_agent: str = "") -> Iss
         remember=_may_keep_remember_token(user, result.bonk_id),
         proof=False,
     )
-    return _issue(user, ExtensionToken.BONK_REMEMBER, user_agent)
+    return _issue(user, ExtensionToken.BONK_REMEMBER, user_agent, install_id)
 
 
 def _may_keep_remember_token(user: BonkUser, bonk_id: int) -> bool:
     """Keep it for a new link, one that already keeps one, or one whose
-    earlier token bonk.io refused; not where the player chose none."""
+    earlier token bonk.io refused (REVOKED is only ever bonk.io's answer);
+    not where the player chose none (never ticked "Keep me connected", or
+    Disconnect in Settings, both leave NONE)."""
     status = (
         BonkAccountLink.objects.filter(user=user, bonk_player__bonk_id=bonk_id)
         .values_list("remember_status", flat=True)
@@ -219,6 +241,7 @@ def make_connect_code(request) -> NewCode:
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
     expires_at = timezone.now() + timedelta(minutes=CODE_MINUTES)
     with transaction.atomic():
+        # Locks the account row so two codes made at once can't both survive.
         BonkUser.objects.select_for_update().get(pk=account.pk)
         ExtensionConnectCode.objects.filter(account=account).delete()
         ExtensionConnectCode.objects.filter(expires_at__lt=timezone.now()).delete()
@@ -229,7 +252,7 @@ def make_connect_code(request) -> NewCode:
     return NewCode(code=f"{code[:4]}-{code[4:]}", expires_at=expires_at)
 
 
-def redeem_connect_code(code: str, *, user_agent: str = "") -> Issued:
+def redeem_connect_code(code: str, *, user_agent: str = "", install_id: str = "") -> Issued:
     """Use a connect code: a key for the account that made it.
 
     Raises:
@@ -255,7 +278,7 @@ def redeem_connect_code(code: str, *, user_agent: str = "") -> Issued:
             )
         found.used_at = now
         found.save(update_fields=["used_at"])
-        return _issue(found.account, ExtensionToken.SITE_CONNECT, user_agent)
+        return _issue(found.account, ExtensionToken.SITE_CONNECT, user_agent, install_id)
 
 
 # ── Using a key ──────────────────────────────────────────────────────
@@ -275,11 +298,15 @@ def authenticate(key: str) -> ExtensionToken | None:
     if token is None:
         return None
     now = timezone.now()
-    if now - (token.last_used_at or token.created_at) > timedelta(days=KEY_IDLE_DAYS):
+    if _idle(token, now):
         return None
     if token.last_used_at is None or now - token.last_used_at > TOUCH_EVERY:
         ExtensionToken.objects.filter(pk=token.pk).update(last_used_at=now)
     return token
+
+
+def _idle(token: ExtensionToken, now) -> bool:
+    return now - (token.last_used_at or token.created_at) > timedelta(days=KEY_IDLE_DAYS)
 
 
 def me(token: ExtensionToken) -> dict:
@@ -319,9 +346,13 @@ def settings_card(request) -> dict | None:
     the extension sign-in is off (settings.EXTENSION_API_ENABLED)."""
     if not settings.EXTENSION_API_ENABLED:
         return None
-    rows = ExtensionToken.objects.filter(user=request.user, revoked_at__isnull=True).order_by(
-        "-created_at"
-    )
+    rows = [
+        row
+        for row in ExtensionToken.objects.filter(
+            user=request.user, revoked_at__isnull=True
+        ).order_by("-created_at")
+        if not _idle(row, timezone.now())
+    ]
     return {
         "tokens": [
             {
