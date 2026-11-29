@@ -49,7 +49,7 @@ from integrations.bonk_api import LOGIN_AUTO_SCRIPT, BonkError, get_client, rate
 from . import bonk_tokens, groups
 from .devices import label_for
 from .events import log_event
-from .models import BonkUser, ExtensionConnectCode, ExtensionToken
+from .models import BonkAccountLink, BonkUser, ExtensionConnectCode, ExtensionToken
 from .sign_in import ProtectedSiteAccount, link_bonk_player, site_account_for
 
 logger = logging.getLogger(__name__)
@@ -65,6 +65,9 @@ REMEMBER_TOKEN_MIN = 16
 REMEMBER_TOKEN_MAX = 256
 # How often a key's "last used" is written: often enough for Settings.
 TOUCH_EVERY = timedelta(minutes=5)
+# A key nobody used for this long stops working (a lost or forgotten
+# browser); the extension then signs in again by itself or asks.
+KEY_IDLE_DAYS = 90
 
 
 class ExtensionProblem(Exception):
@@ -96,8 +99,15 @@ def _key_hash(key: str) -> str:
 
 def _issue(user: BonkUser, source: str, user_agent: str) -> Issued:
     key = KEY_PREFIX + secrets.token_urlsafe(KEY_BYTES)
+    label = label_for(user_agent)[:80]
+    if source == ExtensionToken.BONK_REMEMBER:
+        # The same browser signing in again (a reinstall, cleared storage)
+        # replaces its old key instead of adding a line to Settings.
+        ExtensionToken.objects.filter(
+            user=user, source=source, label=label, revoked_at__isnull=True
+        ).update(revoked_at=timezone.now())
     token = ExtensionToken.objects.create(
-        user=user, token_hash=_key_hash(key), source=source, label=label_for(user_agent)[:80]
+        user=user, token_hash=_key_hash(key), source=source, label=label
     )
     log_event(user, "extension_connected", source=source)
     return Issued(key=key, token=token)
@@ -136,11 +146,28 @@ def exchange_remember_token(remember_token: str, *, user_agent: str = "") -> Iss
     except ProtectedSiteAccount as refusal:
         raise ExtensionProblem("protected_account", 403, str(refusal)) from refusal
     # BONK: login_auto.php never sends a new remember-me token; keep the one
-    # the extension gave us, so Wear can refresh with it later.
+    # the extension gave us, so Wear can refresh with it later. Unless the
+    # player already has a link here without one: they didn't keep Wear
+    # connected (or turned it off), and the extension doesn't change that
+    # choice. The fresh session token still works for a day.
     link_bonk_player(
-        user, dataclasses.replace(result, remember_token=token), remember=True, proof=False
+        user,
+        dataclasses.replace(result, remember_token=token),
+        remember=_may_keep_remember_token(user, result.bonk_id),
+        proof=False,
     )
     return _issue(user, ExtensionToken.BONK_REMEMBER, user_agent)
+
+
+def _may_keep_remember_token(user: BonkUser, bonk_id: int) -> bool:
+    """Keep it for a new link, one that already keeps one, or one whose
+    earlier token bonk.io refused; not where the player chose none."""
+    status = (
+        BonkAccountLink.objects.filter(user=user, bonk_player__bonk_id=bonk_id)
+        .values_list("remember_status", flat=True)
+        .first()
+    )
+    return status != BonkAccountLink.REMEMBER_NONE
 
 
 def _login_problem(error) -> ExtensionProblem:
@@ -248,22 +275,25 @@ def authenticate(key: str) -> ExtensionToken | None:
     if token is None:
         return None
     now = timezone.now()
+    if now - (token.last_used_at or token.created_at) > timedelta(days=KEY_IDLE_DAYS):
+        return None
     if token.last_used_at is None or now - token.last_used_at > TOUCH_EVERY:
         ExtensionToken.objects.filter(pk=token.pk).update(last_used_at=now)
     return token
 
 
 def me(token: ExtensionToken) -> dict:
-    """What the extension may know: its account, the person's other
-    accounts (their group), and whether Wear can use the account."""
+    """What the extension may know: its account, whether Wear can use it,
+    and the person's other accounts only where the site would show them
+    anyway: to the group's main, or when the group shows "Also plays as…".
+    A key from an alt (say, an account someone shared) doesn't reveal the
+    person's other accounts."""
     user = token.user
-    names = [member.username for member in groups.members(user)]
+    group = user.account_group if user.account_group_id else None
+    shows_group = group is not None and (group.main_id == user.pk or group.show_on_profiles)
+    names = [member.username for member in groups.members(user)] if shows_group else []
     link = bonk_tokens.link_for_account(user)
-    main = (
-        user.account_group.main.username
-        if user.account_group_id and user.account_group.main_id
-        else user.username
-    )
+    main = group.main.username if shows_group and group.main_id else user.username
     return {
         "account": user.username,
         "main": main,

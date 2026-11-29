@@ -31,9 +31,13 @@ account as well as a password does (login_auto.php names its owner).
   bytes), shown once; only its SHA-256 is stored (`ExtensionToken`, with
   how it was made, a rough browser name, created and last used). Requests
   send it as `Authorization: Bearer`. The background script calls with the
-  extension's host permission: no cookies, no CSRF, no CORS headers.
-- **What a key may do** (owner): `GET me/` (the account, its main and
-  group, whether Wear can use it), `POST wear/` (a Bonkverse skin on that
+  extension's host permission: no cookies or CSRF involved. (Only
+  Bonkverse's own sites get CORS headers, as for every route; a key is
+  needed anyway.) A key unused for 90 days stops working; the same browser
+  signing in again replaces its old key.
+- **What a key may do** (owner): `GET me/` (the account, whether Wear can
+  use it, and the person's other accounts only where the site shows them:
+  to the main, or when the group shows "Also plays as…"), `POST wear/` (a Bonkverse skin on that
   account, with its stored bonk.io token, the site's Wear code and the same
   per-account limits as Wear and BonxBot's /equip), `POST signout/`.
   Settings lists the account's extensions and signs any of them out.
@@ -43,15 +47,24 @@ account as well as a password does (login_auto.php names its owner).
   room code: that stays with a sign-in on the site, where the browser can
   be recognized as the group's own. So it can't pull a person's own
   room-code alt out of their group.
-- **Rate limits.** `extension_signin` (10 an hour per IP) for making keys;
+- **Wear consent.** The remember-me token is kept for Wear on a new link
+  or one that already keeps one; where the player has a link without one
+  (they didn't keep Wear connected, or turned it off) the extension doesn't
+  turn it back on.
+- **Rate limits.** `extension_signin` (30 an hour per IP) for making keys;
   `extension` (120 a minute per IP) for the rest; wears count per account.
 
 **Consequences.**
 
 - Most players are connected without doing anything; the rest press one
   button on bonkverse.io.
-- A stolen key works until it's signed out in Settings, like a stolen
-  remember-me token works on bonk.io until that player logs out there.
+- A stolen key works until it's signed out in Settings (or sits unused for
+  90 days), like a stolen remember-me token works on bonk.io until that
+  player logs out there. Keys don't end with other events (a Wear
+  disconnect, a group change): they identify the account, nothing more.
+- Signing an extension out in Settings lasts while the extension honors it:
+  the extension (PR 2) must not sign in again by itself after a sign-out
+  until the player asks.
   The key can identify the account and wear skins; it can't sign in to the
   site, change groups or read anything private.
 - A remember-me token reaches Bonkverse only from the player's own browser,

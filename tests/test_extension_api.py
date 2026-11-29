@@ -20,8 +20,8 @@ from django.utils import timezone
 from accounts import groups
 from accounts.models import BonkAccountLink, BonkUser, ExtensionConnectCode, ExtensionToken
 from integrations.bonk_api import LOGIN_SCRIPT, rate_limit_cooldowns
-from tests.conftest import load_bonk_fixture, make_bonk_token
-from tests.factories import SkinFactory, UserFactory
+from tests.conftest import connect_bonk, load_bonk_fixture, make_bonk_token
+from tests.factories import BonkPlayerFactory, SkinFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -84,7 +84,9 @@ def test_the_remember_me_token_is_kept_for_wear_but_isnt_a_password_sign_in(clie
 
 
 def test_the_extension_never_moves_an_account_out_of_its_group(client, mocked_http):
-    """Owner (2026-11-29): taking an account back stays with a sign-in on the site."""
+    """Owner (2026-11-29): taking an account back stays with a sign-in on the
+    site. TestPlayer never used its password here, as an alt added by a room
+    code: a password sign-in from elsewhere would take it out of the group."""
     main = UserFactory(username="AliceMain")
     player = UserFactory(username="TestPlayer")
     groups.join(main, player)
@@ -95,6 +97,30 @@ def test_the_extension_never_moves_an_account_out_of_its_group(client, mocked_ht
     main.refresh_from_db()
     assert player.account_group_id is not None
     assert player.account_group_id == main.account_group_id
+
+
+def test_a_player_who_kept_no_remember_me_token_isnt_switched_back_on(client, mocked_http):
+    """Wear consent: a link that keeps no remember-me token (never ticked, or
+    turned off) stays that way; the day's session token still works."""
+    player = UserFactory(username="TestPlayer")
+    bonk_player = BonkPlayerFactory(bonk_id=1234567, username="TestPlayer")
+    connect_bonk(Client(), player, player=bonk_player, token="old")
+
+    _session(client, mocked_http)
+
+    link = BonkAccountLink.objects.get(user=player)
+    assert link.remember_status == BonkAccountLink.REMEMBER_NONE
+    assert link.remember_token() is None
+    assert link.bonk_token() not in (None, "old")
+
+
+def test_the_same_browser_signing_in_again_replaces_its_key(client, mocked_http):
+    first = _session(client, mocked_http).json()["data"]["key"]
+    second = _session(client, mocked_http).json()["data"]["key"]
+
+    assert ExtensionToken.objects.filter(revoked_at__isnull=True).count() == 1
+    assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {first}").status_code == 401
+    assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {second}").status_code == 200
 
 
 def test_a_revoked_remember_me_token_is_refused(client, mocked_http):
@@ -227,17 +253,52 @@ def keyed(client, mocked_http):
     return key, BonkUser.objects.get(username="TestPlayer")
 
 
-def test_me_names_the_account_and_its_group(client, keyed):
+def test_an_alt_s_key_doesnt_reveal_the_person_s_other_accounts(client, keyed):
+    """Only where the site shows them ("Also plays as…")."""
     key, player = keyed
     main = UserFactory(username="AliceMain")
     groups.join(main, player)
 
-    response = client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}")
+    data = client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").json()["data"]
 
-    data = response.json()["data"]
     assert data["account"] == "TestPlayer"
+    assert data["main"] == "TestPlayer"
+    assert data["group"] == ["TestPlayer"]
+
+
+def test_me_names_the_group_when_it_shows_on_profiles(client, keyed):
+    key, player = keyed
+    main = UserFactory(username="AliceMain")
+    groups.join(main, player)
+    main.refresh_from_db()
+    main.account_group.show_on_profiles = True
+    main.account_group.save(update_fields=["show_on_profiles"])
+
+    data = client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").json()["data"]
+
     assert data["main"] == "AliceMain"
     assert sorted(data["group"]) == ["AliceMain", "TestPlayer"]
+
+
+def test_the_main_s_key_names_the_group(client):
+    main = UserFactory(username="AliceMain")
+    groups.join(main, UserFactory(username="AliceAlt"))
+    _signed_in(client, main)
+    key = _post(Client(), "connect/", {"code": _code_from_page(client)}).json()["data"]["key"]
+
+    data = Client().get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").json()["data"]
+
+    assert sorted(data["group"]) == ["AliceAlt", "AliceMain"]
+
+
+def test_a_key_unused_for_90_days_stops_working(client, keyed):
+    key, _ = keyed
+    ExtensionToken.objects.update(
+        last_used_at=timezone.now() - timedelta(days=91),
+        created_at=timezone.now() - timedelta(days=200),
+    )
+
+    assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 401
 
 
 @pytest.mark.parametrize(
@@ -300,11 +361,20 @@ def test_wear_shares_the_site_s_per_account_limit(client, keyed, mocked_http):
 # ── Off, and Settings ───────────────────────────────────────────────────
 
 
-def test_everything_is_off_until_enabled(client, settings, keyed):
+def test_everything_is_off_until_enabled(client, settings, keyed, mocked_http):
     key, player = keyed
     settings.EXTENSION_API_ENABLED = False
+    calls = len(mocked_http.calls)
 
     assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 404
+    for path in ("session/", "connect/", "wear/", "signout/"):
+        assert (
+            _post(
+                client, path, {"remember_token": REMEMBER, "code": "ABCD2345"}, key=key
+            ).status_code
+            == 404
+        )
+    assert len(mocked_http.calls) == calls
     client.force_login(player)
     assert client.get("/extension/connect/").status_code == 404
 
@@ -319,6 +389,17 @@ def test_settings_lists_and_signs_out_an_extension(client, keyed):
     client.post("/accounts/extension/remove/", {"token": token.pk, "next": "/settings/profile/"})
 
     assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 401
+
+
+@pytest.mark.parametrize("value", ["", "abc", "99999"])
+def test_settings_sign_out_with_a_bad_id_changes_nothing(client, keyed, value):
+    key, player = keyed
+    client.force_login(player)
+
+    response = client.post("/accounts/extension/remove/", {"token": value})
+
+    assert response.status_code == 302
+    assert Client().get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 200
 
 
 def test_settings_cant_sign_out_someone_else_s_extension(client, keyed):

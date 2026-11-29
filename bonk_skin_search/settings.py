@@ -567,9 +567,11 @@ RATE_LIMITS = {
         "bot": "300/m",
         # The Bonkverse extension (/api/ext/v1/, public_api/views/extension.py),
         # per IP. extension_signin covers the two ways a key is made: each
-        # remember-me exchange is one login_auto.php call to bonk.io.
+        # remember-me exchange is one login_auto.php call to bonk.io. Room
+        # for a school or household behind one IP; nothing is sent to
+        # bonk.io during its pause either way.
         "extension": "120/m",
-        "extension_signin": "10/h",
+        "extension_signin": "30/h",
         "api_bulk_partner": "30/m",
         "api_auth_fail": "20/m",
     }.items()
