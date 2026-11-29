@@ -498,6 +498,31 @@ def test_after_signing_out_the_remember_me_token_can_t_sign_back_in(client, keye
     assert not ExtensionToken.objects.filter(revoked_at__isnull=True).exists()
 
 
+def test_the_connect_page_clears_another_account_s_sign_out_on_that_install(
+    client, keyed, mocked_http
+):
+    """A signs out on this browser; B connects here: the browser signs in again."""
+    key, _ = keyed
+    _post(client, "signout/", key=key)
+    bob = UserFactory(username="Bob")
+    _signed_in(client, bob)
+
+    assert _post(Client(), "connect/", {"code": _code_from_page(client)}).status_code == 201
+    assert not ExtensionToken.objects.filter(signed_out=True).exists()
+    assert _session(Client(), mocked_http).status_code == 201
+
+
+def test_during_bonks_pause_the_site_wide_cap_isn_t_spent(client, mocked_http, settings):
+    settings.RATE_LIMITS = {**settings.RATE_LIMITS, "extension_signin_all": "1/h"}
+    rate_limit_cooldowns.for_script(LOGIN_SCRIPT).start(600)
+    try:
+        assert _session(client, mocked_http).status_code == 503
+    finally:
+        rate_limit_cooldowns.reset()
+
+    assert _session(client, mocked_http).status_code == 201
+
+
 def test_another_install_can_still_sign_in_after_one_signed_out(client, keyed, mocked_http):
     key, _ = keyed
     _post(client, "signout/", key=key)

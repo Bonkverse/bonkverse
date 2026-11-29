@@ -145,6 +145,10 @@ def _issue(user: BonkUser, source: str, user_agent: str, install_id: str) -> Iss
         # after one ended) replaces its own old rows, sign-out mark
         # included; never another device's.
         mine.filter(install_id=install_id).delete()
+        if source == ExtensionToken.SITE_CONNECT:
+            # The connect page proves the person at this browser: any
+            # sign-out mark on the install ends, whichever account made it.
+            ExtensionToken.objects.filter(install_id=install_id, signed_out=True).delete()
         # Keys idle past KEY_IDLE_DAYS no longer work: end them, so they don't
         # count toward MAX_LIVE_KEYS.
         cutoff = now - timedelta(days=KEY_IDLE_DAYS)
@@ -212,6 +216,9 @@ def exchange_remember_token(
     # are random, so this only ever matches that install).
     if ExtensionToken.objects.filter(install_id=install_id, signed_out=True).exists():
         raise _signed_out()
+    # During bonk.io's pause nothing is sent, so nothing is spent either.
+    if rate_limit_cooldowns.remaining(LOGIN_AUTO_SCRIPT) > 0:
+        raise _login_problem(BonkError.RATE_LIMITED)
     wait = spend_budget()
     if wait:
         raise ExtensionProblem(
