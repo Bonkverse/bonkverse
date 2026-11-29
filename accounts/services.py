@@ -65,6 +65,7 @@ from .discord_link import LinkProblem as DiscordLinkProblem
 from .discord_link import connect as connect_discord
 from .discord_link import discord_account
 from .discord_link import disconnect as disconnect_discord
+from .discord_link import linked_accounts as discord_linked_accounts
 from .discord_link import settings_card as discord_settings
 from .discord_link import switch as switch_discord_account
 from .discord_link import whois as discord_whois
@@ -104,6 +105,7 @@ __all__ = [
     "bonk_link_for_account",
     "disconnect_discord",
     "discord_settings",
+    "discord_linked_accounts",
     "switch_discord_account",
     "discord_whois",
     "discord_whois_account",

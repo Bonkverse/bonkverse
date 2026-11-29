@@ -246,6 +246,32 @@ def whois_account(username: str) -> dict | None:
     return {"discord_user_id": str(link.discord_user_id), "username": account.username}
 
 
+def linked_accounts() -> list[dict]:
+    """Every account `whois_account` would show, with its Discord user, for
+    BonxBot's replay feed: each person's main, plus the rest of the group
+    when it shows them. Three queries, however many links there are."""
+    links = list(DiscordLink.objects.select_related("account__account_group"))
+    showing = {
+        link.account.account_group_id
+        for link in links
+        if link.account.account_group_id and link.account.account_group.show_on_profiles
+    }
+    by_group: dict[int, list[str]] = {}
+    for group_id, username in (
+        BonkUser.objects.filter(account_group_id__in=showing)
+        .order_by("joined_group_at", "pk")
+        .values_list("account_group_id", "username")
+    ):
+        by_group.setdefault(group_id, []).append(username)
+    rows = []
+    for link in links:
+        discord_id = str(link.discord_user_id)
+        names = [link.account.username]
+        names += [n for n in by_group.get(link.account.account_group_id, []) if n not in names]
+        rows += [{"username": name, "discord_user_id": discord_id} for name in names]
+    return rows
+
+
 def discord_account(discord_user_id: int) -> BonkUser | None:
     """The account Discord actions use for this Discord user (/switch's
     choice, else the main), or None when they aren't linked."""

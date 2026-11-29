@@ -44,7 +44,8 @@ source of links, so Discord needs a way in that proves the person.
   otherwise looks exactly like "not linked".
 - **The bot API** (`/api/bot/discord/…`, BonxBot's token): `connect/`,
   `<id>/?viewer=<id>`, `by-account/<name>/`, `<id>/switch/`,
-  `<id>/disconnect/`, `<id>/equip/`.
+  `<id>/disconnect/`, `<id>/equip/`, and `linked/` (for the replay feed:
+  every account a lookup by name would show, with its Discord user).
 - **Staff** see and can remove links in the admin; nobody adds them there.
 - **The Settings card is off** (`DISCORD_CONNECT_ENABLED`) until BonxBot's
   `/connect` uses the site (PR 3), so nobody makes a code for a command that

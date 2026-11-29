@@ -243,6 +243,29 @@ def test_whois_by_account_doesnt_give_away_a_hidden_alt(client, person):
     assert alt.json()["error"] == nobody.json()["error"] == "not_linked"
 
 
+def test_the_linked_list_shows_what_whois_by_account_shows(client, person):
+    from django.test import Client
+
+    main, _ = person
+    _connect(client, ALICE, _code(client))
+    other = Client()
+    _signed_in_as_main(other, _account("Solo", 9))
+    _connect(other, BOB, _code(other))
+
+    def linked():
+        reply = client.get("/api/bot/discord/linked/", **AUTH)
+        return sorted(
+            (r["username"], r["discord_user_id"]) for r in reply.json()["data"]["accounts"]
+        )
+
+    hidden = linked()
+    main.account_group.show_on_profiles = True
+    main.account_group.save()
+
+    assert hidden == [("AliceMain", str(ALICE)), ("Solo", str(BOB))]
+    assert linked() == [("AliceAlt", str(ALICE)), ("AliceMain", str(ALICE)), ("Solo", str(BOB))]
+
+
 def test_switch_picks_the_account_discord_uses(client, person):
     _connect(client, ALICE, _code(client))
 
@@ -288,7 +311,7 @@ def test_an_account_that_left_the_group_isnt_active_any_more(client, person):
 
 @pytest.mark.parametrize(
     "path",
-    [f"discord/{ALICE}/", "discord/by-account/AliceMain/"],
+    [f"discord/{ALICE}/", "discord/by-account/AliceMain/", "discord/linked/"],
 )
 def test_needs_the_bot_token(client, path):
     assert client.get(f"/api/bot/{path}", HTTP_AUTHORIZATION="Bearer wrong").status_code == 401
