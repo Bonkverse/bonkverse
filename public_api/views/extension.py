@@ -65,12 +65,16 @@ def extension_endpoint(*methods, keyed=True, tier="extension"):
     extension key for an endpoint. Keyed views get the key as `token`."""
 
     def decorator(view):
-        @csrf_exempt  # called by the extension with a key, never with cookies
+        @functools.wraps(view)
+        def switched(request, *args, **kwargs):
+            # Outermost: while the sign-in is off, nothing counts or answers.
+            if not settings.EXTENSION_API_ENABLED:
+                return fail("not_found", 404)
+            return wrapped(request, *args, **kwargs)
+
         @limit(tier)
         @functools.wraps(view)
         def wrapped(request, *args, **kwargs):
-            if not settings.EXTENSION_API_ENABLED:
-                return fail("not_found", 404)
             if request.method not in methods:
                 return fail("method_not_allowed", 405)
             if keyed:
@@ -81,7 +85,11 @@ def extension_endpoint(*methods, keyed=True, tier="extension"):
                 kwargs["token"] = token
             return view(request, *args, **kwargs)
 
-        return wrapped
+        # Read by `manage.py audit_rate_limits`, like a @limit view's.
+        switched.rate_limit_tier = wrapped.rate_limit_tier
+        switched.rate_limit_method = wrapped.rate_limit_method
+        switched.rate_limit_key = wrapped.rate_limit_key
+        return csrf_exempt(switched)  # called by the extension with a key, never cookies
 
     return decorator
 

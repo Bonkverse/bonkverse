@@ -488,11 +488,13 @@ def test_signing_out_ends_the_key(client, keyed):
 def test_after_signing_out_the_remember_me_token_can_t_sign_back_in(client, keyed, mocked_http):
     key, _ = keyed
     _post(client, "signout/", key=key)
+    calls = len(mocked_http.calls)
 
     response = _session(client, mocked_http)
 
     assert response.status_code == 403
     assert response.json()["error"] == "signed_out"
+    assert len(mocked_http.calls) == calls  # refused before bonk.io is asked
     assert not ExtensionToken.objects.filter(revoked_at__isnull=True).exists()
 
 

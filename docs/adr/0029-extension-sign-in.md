@@ -53,8 +53,12 @@ account as well as a password does (login_auto.php names its owner).
   (they didn't keep Wear connected, or turned it off) the extension doesn't
   turn it back on.
 - **Signing out holds.** The extension's sign-out and Settings' "Sign out"
-  mark that install (`signed_out`): its remember-me token can't sign it
-  back in (`signed_out` 403) until the connect page does. The extension
+  mark that install (`signed_out`, by its `install_id`, for a year): the
+  extension there can't sign back in with the remember-me token
+  (`signed_out` 403, checked before bonk.io is asked) until the connect page
+  does. The install id comes from the extension, so this stops the
+  extension signing in again by itself, not someone with the browser who
+  resets it (see Consequences). The extension
   remembers the sign-out and stops calling `session/` (each call costs a
   login_auto.php call before the site knows whose token it is). An account
   keeps at most 20 live keys (signing in past that ends the oldest; idle
@@ -63,8 +67,12 @@ account as well as a password does (login_auto.php names its owner).
 - **Rate limits.** `extension_signin` (30 an hour per IP) for making keys;
   `extension_signin_all` (1200 an hour for the whole site, counted only for
   well-formed `session/` calls just before bonk.io; `busy` 503 when spent),
-  so junk tokens from many IPs can't spend the login_auto.php budget and
-  pause Wear and the friend sign-in; `extension` (120 a minute per IP) for the
+  so junk from many IPs can't spend the login_auto.php budget and pause
+  Wear and the friend sign-in. It is an availability trade-off, not a junk
+  filter: a well-formed fake token still costs one unit, and spending the
+  cap only stops new automatic sign-ins for up to an hour (keys already
+  made, Wear, and the connect page keep working). bonk.io's token format
+  isn't documented well enough to filter further; `extension` (120 a minute per IP) for the
   rest; wears count per account.
 
 **Consequences.**

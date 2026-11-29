@@ -69,6 +69,8 @@ TOUCH_EVERY = timedelta(minutes=5)
 # A key nobody used for this long stops working (a lost or forgotten
 # browser); the extension then signs in again by itself or asks.
 KEY_IDLE_DAYS = 90
+# How long a sign-out mark holds against bonk.io's remember-me token.
+SIGN_OUT_DAYS = 365
 # Live keys one account may have; signing in past it ends the oldest.
 MAX_LIVE_KEYS = 20
 
@@ -119,14 +121,26 @@ def _require_install_id(value) -> str:
     return install_id
 
 
+def _signed_out() -> ExtensionProblem:
+    return ExtensionProblem(
+        "signed_out", 403, "You signed out here. Connect again on Bonkverse to sign back in."
+    )
+
+
 def _issue(user: BonkUser, source: str, user_agent: str, install_id: str) -> Issued:
     key = KEY_PREFIX + secrets.token_urlsafe(KEY_BYTES)
     now = timezone.now()
     with transaction.atomic():
         # One sign-in at a time per account, so two at once from the same
-        # install can't both keep a key.
+        # install can't both keep a key, and a sign-out (which takes the
+        # same lock) can't slip between the check below and the delete.
         BonkUser.objects.select_for_update().get(pk=user.pk)
         mine = ExtensionToken.objects.filter(user=user)
+        if (
+            source == ExtensionToken.BONK_REMEMBER
+            and mine.filter(install_id=install_id, signed_out=True).exists()
+        ):
+            raise _signed_out()
         # The same install signing in again (cleared storage, a new sign-in
         # after one ended) replaces its own old rows, sign-out mark
         # included; never another device's.
@@ -140,6 +154,7 @@ def _issue(user: BonkUser, source: str, user_agent: str, install_id: str) -> Iss
         # Ended keys stay a while for the record, then go. A sign-out mark
         # stays until that install signs in through the connect page.
         mine.filter(revoked_at__lt=cutoff, signed_out=False).delete()
+        mine.filter(revoked_at__lt=now - timedelta(days=SIGN_OUT_DAYS)).delete()
         live = list(
             mine.filter(revoked_at__isnull=True)
             .order_by("-created_at")
@@ -193,6 +208,10 @@ def exchange_remember_token(
         )
     # Counted only now, once the request is well formed: junk can't use up
     # the site-wide cap on login_auto.php calls.
+    # A signed-out install is refused before bonk.io is asked (install ids
+    # are random, so this only ever matches that install).
+    if ExtensionToken.objects.filter(install_id=install_id, signed_out=True).exists():
+        raise _signed_out()
     wait = spend_budget()
     if wait:
         raise ExtensionProblem(
@@ -207,10 +226,6 @@ def exchange_remember_token(
         user = site_account_for(result.username, result.bonk_id)
     except ProtectedSiteAccount as refusal:
         raise ExtensionProblem("protected_account", 403, str(refusal)) from refusal
-    if ExtensionToken.objects.filter(user=user, install_id=install_id, signed_out=True).exists():
-        raise ExtensionProblem(
-            "signed_out", 403, "You signed out here. Connect again on Bonkverse to sign back in."
-        )
     # BONK: login_auto.php never sends a new remember-me token; keep the one
     # the extension gave us, so Wear can refresh with it later. Unless the
     # player already has a link here without one: they didn't keep Wear
@@ -388,12 +403,20 @@ def me(token: ExtensionToken) -> dict:
     }
 
 
+def _sign_out(user_id: int, *, pk: int) -> int:
+    """End one of the account's live keys and mark its install signed out,
+    under the account lock _issue takes. Returns how many keys ended."""
+    with transaction.atomic():
+        BonkUser.objects.select_for_update().filter(pk=user_id).first()
+        return ExtensionToken.objects.filter(
+            pk=pk, user_id=user_id, revoked_at__isnull=True
+        ).update(revoked_at=timezone.now(), signed_out=True)
+
+
 def revoke(token: ExtensionToken) -> None:
     """The extension signed out: its key stops working, and bonk.io's
     remember-me token won't sign this install back in."""
-    ExtensionToken.objects.filter(pk=token.pk, revoked_at__isnull=True).update(
-        revoked_at=timezone.now(), signed_out=True
-    )
+    _sign_out(token.user_id, pk=token.pk)
     log_event(token.user, "extension_signed_out")
 
 
@@ -430,9 +453,7 @@ def revoke_from_settings(request, token_id: int) -> bool:
     """Sign one of this account's extensions out, for good: bonk.io's
     remember-me token won't sign that install back in (the connect page
     can). False if it isn't theirs."""
-    changed = ExtensionToken.objects.filter(
-        pk=token_id, user=request.user, revoked_at__isnull=True
-    ).update(revoked_at=timezone.now(), signed_out=True)
+    changed = _sign_out(request.user.pk, pk=token_id)
     if changed:
         log_event(request.user, "extension_removed")
     return bool(changed)

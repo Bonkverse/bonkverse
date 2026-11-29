@@ -9,7 +9,9 @@
   const box = document.getElementById('ext-connect');
   if (!box) return;
   const code = box.dataset.code;
-  // Out of the page once read: other scripts here can't pick it up later.
+  // Off the live page once read, so it isn't left lying around. (It was in
+  // the served HTML, and other scripts on this page could read it first;
+  // only bonkverse.io's own scripts run here.)
   delete box.dataset.code;
   const show = (id) => {
     for (const name of ['ext-connect-waiting', 'ext-connect-done', 'ext-connect-missing']) {

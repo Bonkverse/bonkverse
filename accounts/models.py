@@ -502,7 +502,7 @@ class ExtensionToken(models.Model):
     label = models.CharField(max_length=80, blank=True, default="")
     # A random id the extension keeps for its install: the same install
     # signing in again replaces its own key, never another device's.
-    install_id = models.CharField(max_length=64, blank=True, default="")
+    install_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
     # The person signed this install out (the extension or Settings). Its
     # bonk.io remember-me token can't sign it back in; only the connect page.
     signed_out = models.BooleanField(default=False)
