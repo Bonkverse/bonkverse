@@ -157,10 +157,17 @@ with `/connect`.
 3. If the counts look right: `python manage.py import_bonxbot_links`. Safe to
    run again (linked Discord users are skipped).
 4. Delete `BONXBOT_DATABASE_URL` from `bonkverse`.
+5. Switch over, both at about the same time: set `BONKVERSE_ACCOUNTS=1` on
+   BonxBot (its lookups now ask the site) and `DISCORD_CONNECT_ENABLED=1` on
+   `bonkverse` (Settings shows the Discord card). Try `/accounts` and
+   `/connect` yourself.
+6. Delete `BONK_BOT_USERNAME` and `BONK_BOT_PASSWORD` from BonxBot if they're
+   set there: nothing logs in with them any more.
 
-Run it after the BonxBot switch-over PR is merged (so BonxBot's own table
-stops changing: a second run skips anyone already linked and won't pick up
-later BonxBot links) but before turning on `DISCORD_CONNECT_ENABLED`. Later, an
+Run it after the BonxBot switch-over PR is deployed (it removes friend-request
+`/link`, so BonxBot's own table stops changing: a second run skips anyone
+already linked and won't pick up later BonxBot links). Until step 5, BonxBot
+keeps reading its own table, so nobody looks unlinked in between. Later, an
 owner who signs in to an imported account with its password or a room code
 ends that imported link; `/connect` marks their conflicts resolved.
 
