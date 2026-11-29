@@ -249,7 +249,7 @@ def whois_account(username: str) -> dict | None:
 def linked_accounts() -> list[dict]:
     """Every account `whois_account` would show, with its Discord user, for
     BonxBot's replay feed: each person's main, plus the rest of the group
-    when it shows them. Three queries, however many links there are."""
+    when it shows them. Each name once. Two queries, however many links there are."""
     links = list(DiscordLink.objects.select_related("account__account_group"))
     showing = {
         link.account.account_group_id
@@ -263,12 +263,19 @@ def linked_accounts() -> list[dict]:
         .values_list("account_group_id", "username")
     ):
         by_group.setdefault(group_id, []).append(username)
-    rows = []
+    rows, listed = [], set()
+    # A link's own account first: if two links ever reached the same name,
+    # the one anchored on it keeps it (whois_account answers with that one).
     for link in links:
-        discord_id = str(link.discord_user_id)
-        names = [link.account.username]
-        names += [n for n in by_group.get(link.account.account_group_id, []) if n not in names]
-        rows += [{"username": name, "discord_user_id": discord_id} for name in names]
+        listed.add(link.account.username)
+        rows.append(
+            {"username": link.account.username, "discord_user_id": str(link.discord_user_id)}
+        )
+    for link in links:
+        for name in by_group.get(link.account.account_group_id, []):
+            if name not in listed:
+                listed.add(name)
+                rows.append({"username": name, "discord_user_id": str(link.discord_user_id)})
     return rows
 
 

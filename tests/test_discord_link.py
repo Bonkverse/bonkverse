@@ -254,16 +254,23 @@ def test_the_linked_list_shows_what_whois_by_account_shows(client, person):
 
     def linked():
         reply = client.get("/api/bot/discord/linked/", **AUTH)
-        return sorted(
-            (r["username"], r["discord_user_id"]) for r in reply.json()["data"]["accounts"]
-        )
+        return {r["username"]: r["discord_user_id"] for r in reply.json()["data"]["accounts"]}
 
-    hidden = linked()
-    main.account_group.show_on_profiles = True
-    main.account_group.save()
+    def by_name(name):
+        reply = client.get(f"/api/bot/discord/by-account/{name}/", **AUTH)
+        return reply.json()["data"]["discord_user_id"] if reply.status_code == 200 else None
 
-    assert hidden == [("AliceMain", str(ALICE)), ("Solo", str(BOB))]
-    assert linked() == [("AliceAlt", str(ALICE)), ("AliceMain", str(ALICE)), ("Solo", str(BOB))]
+    for shows_group in (False, True):
+        main.account_group.show_on_profiles = shows_group
+        main.account_group.save()
+        listed = linked()
+        assert listed == {
+            name: discord_id
+            for name in ("AliceMain", "AliceAlt", "Solo")
+            if (discord_id := by_name(name))
+        }
+        assert ("AliceAlt" in listed) is shows_group  # a hidden alt is in neither
+    assert listed == {"AliceMain": str(ALICE), "AliceAlt": str(ALICE), "Solo": str(BOB)}
 
 
 def test_switch_picks_the_account_discord_uses(client, person):
