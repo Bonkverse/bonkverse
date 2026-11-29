@@ -1,0 +1,48 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Connect the Bonkverse extension · Bonkverse{% endblock %}
+{% block content_class %}site-page{% endblock %}
+
+{% block content %}
+{# Hands a one-time code to the Bonkverse extension on this browser (accounts/extension.py, ADR 0029). #}
+<div class="bv-main site-narrow">
+  <div class="bv-page-header">
+    <div class="bv-page-header__text">
+      <h1>Connect the Bonkverse extension</h1>
+      <p class="bv-muted">The extension signs in as <strong>{{ request.user.username }}</strong> on this browser. If you're signed in on bonk.io with "remember me", it connects by itself and you don't need this page.</p>
+    </div>
+  </div>
+
+  {% if code %}
+    {# The code goes straight to the extension; it is never shown. #}
+    <div class="bv-card site-form-card" id="ext-connect" data-code="{{ code.code }}">
+      <p id="ext-connect-waiting" role="status">Connecting…</p>
+      <p id="ext-connect-done" class="bv-notice" role="status" hidden>
+        <i data-lucide="circle-check" aria-hidden="true"></i>
+        <span>Connected. The extension is signed in as {{ request.user.username }}. You can close this page.</span>
+      </p>
+      <p id="ext-connect-missing" class="bv-notice bv-notice--danger" role="status" hidden>
+        <i data-lucide="puzzle" aria-hidden="true"></i>
+        <span>The Bonkverse extension didn't answer. Check it's installed and turned on for bonkverse.io, then <a href="{% url 'accounts:extension_connect' %}">try again</a>.</span>
+      </p>
+    </div>
+  {% elif can_connect %}
+    <form method="post" class="bv-card bv-form site-form-card">
+      {% csrf_token %}
+      <p>Press Connect, and this page hands the extension a one-time key for your account. It works for {{ minutes }} minutes, once.</p>
+      <button type="submit" class="bv-btn bv-btn--primary">Connect</button>
+    </form>
+  {% else %}
+    <div class="bv-notice" role="note">
+      <i data-lucide="lock" aria-hidden="true"></i>
+      <span>You signed in with a room code, which can't connect the extension. Sign in with your bonk.io password (or on a browser you trust), then come back here.</span>
+    </div>
+  {% endif %}
+  <p class="bv-hint">You can sign the extension out any time in <a href="{% url 'players:profile_settings' %}#extension">Settings</a>.</p>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+{% if code %}<script src="{% static 'accounts/js/extension_connect.js' %}" defer></script>{% endif %}
+{% endblock %}

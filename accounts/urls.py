@@ -40,4 +40,7 @@ urlpatterns = [
         name="remove_one_click_browser",
     ),
     path("api/me/switch/", views.api_switch_account, name="api_switch_account"),
+    # The Bonkverse extension (accounts/extension.py, ADR 0029).
+    path("extension/connect/", views.extension_connect, name="extension_connect"),
+    path("accounts/extension/remove/", views.remove_extension_token, name="remove_extension_token"),
 ]

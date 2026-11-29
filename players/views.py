@@ -16,6 +16,7 @@ from accounts.services import (
     bonk_connection,
     disconnect_bonk,
     discord_settings,
+    extension_settings,
     group_member_ids,
     main_signed_in_here,
     trusted_browsers,
@@ -241,6 +242,7 @@ def profile_settings(request):
                 request.user.account_group_id and request.user.account_group.show_on_profiles
             ),
             "discord": discord_settings(request),
+            "extension": extension_settings(request),
         },
     )
 

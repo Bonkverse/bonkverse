@@ -21,6 +21,13 @@ Two URL files, two namespaces:
 - `public_api/portal_urls.py`, included at `/developers/`: namespace `developers`
   (`developers`, `developer_terms`, `developer_keys`, `developer_revoke_key`).
 
+Also here: BonxBot's API (`bot_urls.py`, `/api/bot/`) and the Bonkverse
+extension's (`ext_urls.py`, `/api/ext/v1/`, namespace `extension_api`,
+`views/extension.py`, ADR 0029: `session/`, `connect/`, `me/`, `wear/`,
+`signout/`, with the extension's own keys from `accounts/extension.py` and
+the `extension` / `extension_signin` rate tiers). A refused wear answers the
+same in both (`views/wear_errors.py`).
+
 API routes use the `api` and `api_bulk` rate tiers, counted per key (`auth.py`).
 
 ## Files
@@ -33,7 +40,7 @@ public_api/
   selectors.py     # player entries, built from players.selectors
   services.py      # portal rules: API terms, key limit per account, create / revoke
   responses.py     # {"ok": true, "data": ...} / {"ok": false, "error": ...}
-  views/           # api.py (/api/v1/) and portal.py (/developers/)
+  views/           # api.py (/api/v1/), portal.py (/developers/), bot.py (/api/bot/), extension.py (/api/ext/v1/)
   templates/developers/, static/public_api/
   management/commands/  # create_api_key, revoke_api_key
 ```

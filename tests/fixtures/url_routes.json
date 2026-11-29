@@ -28,6 +28,10 @@
     "name": "accounts:discord_disconnect"
   },
   {
+    "route": "accounts/extension/remove/",
+    "name": "accounts:remove_extension_token"
+  },
+  {
     "route": "accounts/main/",
     "name": "accounts:make_main_account"
   },
@@ -118,6 +122,26 @@
   {
     "route": "api/discords/submit/",
     "name": "communities:api_submit_server"
+  },
+  {
+    "route": "api/ext/v1/connect/",
+    "name": "extension_api:connect"
+  },
+  {
+    "route": "api/ext/v1/me/",
+    "name": "extension_api:me"
+  },
+  {
+    "route": "api/ext/v1/session/",
+    "name": "extension_api:session"
+  },
+  {
+    "route": "api/ext/v1/signout/",
+    "name": "extension_api:signout"
+  },
+  {
+    "route": "api/ext/v1/wear/",
+    "name": "extension_api:wear"
   },
   {
     "route": "api/flash-friends/search/",
@@ -214,6 +238,10 @@
   {
     "route": "developers/terms/",
     "name": "developers:developer_terms"
+  },
+  {
+    "route": "extension/connect/",
+    "name": "accounts:extension_connect"
   },
   {
     "route": "leaderboards/favorited/",
