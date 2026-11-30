@@ -3,7 +3,8 @@ from django.urls import path
 from .views import extension as views
 
 # Mounted at /api/ext/v1/: the Bonkverse extension (views/extension.py,
-# ADR 0029). Off unless settings.EXTENSION_API_ENABLED.
+# ADR 0029). The sign-in is off unless settings.EXTENSION_API_ENABLED;
+# version/ always answers (the update reminder).
 app_name = "extension_api"
 
 urlpatterns = [
@@ -12,4 +13,5 @@ urlpatterns = [
     path("me/", views.me, name="me"),
     path("wear/", views.wear, name="wear"),
     path("signout/", views.signout, name="signout"),
+    path("version/", views.version, name="version"),
 ]

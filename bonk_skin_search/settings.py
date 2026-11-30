@@ -225,6 +225,13 @@ EXTENSION_API_MODE = {"1": "everyone", "staff": "staff"}.get(
     os.getenv("EXTENSION_API_ENABLED", "").strip().lower(), ""
 )
 EXTENSION_API_ENABLED = bool(EXTENSION_API_MODE)
+# The newest published extension version (e.g. "1.2.0"), answered by
+# /api/ext/v1/version/ so older copies tell the player to update; empty =
+# no reminders. Set it when the new version is live in the stores. The
+# store pages the reminder links to (empty = no link).
+EXTENSION_LATEST_VERSION = os.getenv("EXTENSION_LATEST_VERSION", "").strip()
+EXTENSION_CHROME_URL = os.getenv("EXTENSION_CHROME_URL", "").strip()
+EXTENSION_FIREFOX_URL = os.getenv("EXTENSION_FIREFOX_URL", "").strip()
 
 # Room-code sign-in (experimental, ADR 0026): the room service (roombot/)
 # hosts a bonk.io room where the person types a code shown on Bonkverse. Off

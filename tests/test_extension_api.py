@@ -707,3 +707,33 @@ def test_the_setting_s_values(monkeypatch, value, mode):
     finally:
         monkeypatch.delenv("EXTENSION_API_ENABLED")
         importlib.reload(site_settings)
+
+
+# ── version/ (the update reminder) ───────────────────────────────────
+
+
+def test_version_answers_the_newest_version_even_with_the_sign_in_off(client, settings):
+    settings.EXTENSION_API_ENABLED = False
+    settings.EXTENSION_LATEST_VERSION = "1.2.0"
+    settings.EXTENSION_CHROME_URL = "https://chromewebstore.google.com/detail/x"
+    settings.EXTENSION_FIREFOX_URL = ""
+
+    response = client.get("/api/ext/v1/version/")
+
+    assert response.status_code == 200
+    assert response.json()["data"] == {
+        "latest": "1.2.0",
+        "chrome_url": "https://chromewebstore.google.com/detail/x",
+        "firefox_url": None,
+    }
+    assert "max-age=3600" in response["Cache-Control"]
+
+
+def test_version_is_null_until_set(client, settings):
+    settings.EXTENSION_LATEST_VERSION = ""
+
+    assert client.get("/api/ext/v1/version/").json()["data"]["latest"] is None
+
+
+def test_version_is_get_only(client):
+    assert client.post("/api/ext/v1/version/").status_code == 405

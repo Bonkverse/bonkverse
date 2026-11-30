@@ -140,6 +140,10 @@
     "name": "extension_api:signout"
   },
   {
+    "route": "api/ext/v1/version/",
+    "name": "extension_api:version"
+  },
+  {
     "route": "api/ext/v1/wear/",
     "name": "extension_api:wear"
   },
