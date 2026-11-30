@@ -16,12 +16,13 @@
   `shown_alongside(user)`, `set_group_shown_on_profiles(request, show)`: what
   other apps need from groups (one vote per group, level 5 to vote, privacy
   "apply to all", "Also plays as…").
-- `connect_from_wear(user, result, remember=...)`: after the Wear popup's
+- `connect_from_wear(user, result)`: after the Wear popup's
   login, link that bonk.io account with its new tokens (sign_in.py).
 - The token broker (bonk_tokens.py), the only way to get a stored bonk.io
   token: `active_link(request)`, `usable_bonk_token(link, force_refresh=...)`
   raising `ReconnectNeeded`, `TokensPaused` or `TokensUnavailable`;
-  `disconnect_bonk(link)`; `bonk_connection(link)` for display.
+  `forget_wear_token(link)` / `keep_wear_token_again(link)` (Settings);
+  `bonk_connection(link)` for display.
 - `site_account_for(username, bonk_id=None)` (raises `ProtectedSiteAccount`
   for a staff/admin site account not linked to that bonk.io account): the
   site account for a bonk.io name, made if
@@ -55,7 +56,7 @@ from .bonk_tokens import Unavailable as TokensUnavailable
 from .bonk_tokens import active_link
 from .bonk_tokens import link_for_account as bonk_link_for_account
 from .bonk_tokens import connection as bonk_connection
-from .bonk_tokens import disconnect as disconnect_bonk
+from .bonk_tokens import forget_wear_token, keep_wear_token_again
 from .bonk_tokens import usable_token as usable_bonk_token
 from .sign_in import ProtectedSiteAccount, connect_from_wear, sign_in, site_account_for
 from .used_here import rows as used_here_rows
@@ -64,7 +65,9 @@ from .used_here import rows as used_here_rows
 from .extension import ExtensionProblem
 from .extension import authenticate as authenticate_extension
 from .extension import open_to as extension_open_to
-from .extension import exchange_remember_token
+from .extension import exchange_remember_token, exchange_session_token
+from .extension import key_for_alt as extension_key_for_alt
+from .extension import store_tokens as store_extension_tokens
 from .extension import make_connect_code as make_extension_code
 from .extension import me as extension_me
 from .extension import redeem_connect_code as redeem_extension_code
@@ -106,7 +109,8 @@ __all__ = [
     "one_click_browsers",
     "used_here_rows",
     "connect_from_wear",
-    "disconnect_bonk",
+    "forget_wear_token",
+    "keep_wear_token_again",
     "usable_bonk_token",
     "sign_in",
     "site_account_for",
@@ -125,6 +129,9 @@ __all__ = [
     "authenticate_extension",
     "extension_open_to",
     "exchange_remember_token",
+    "exchange_session_token",
+    "extension_key_for_alt",
+    "store_extension_tokens",
     "make_extension_code",
     "extension_me",
     "redeem_extension_code",

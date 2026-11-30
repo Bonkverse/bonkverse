@@ -11,7 +11,7 @@
     <div class="bv-page-header__text">
       <h1>Connect the Bonkverse extension</h1>
       {% if target %}
-        <p class="bv-muted">This links <strong>{{ target.username }}</strong> to the extension on this browser. If you log in on bonk.io with "remember me", it links by itself and you don't need this page.</p>
+        <p class="bv-muted">This links <strong>{{ target.username }}</strong> to the extension on this browser. Logging in on bonk.io with the extension links it by itself, so you won't usually need this page.</p>
       {% else %}
         <p class="bv-muted">The extension asked to link <strong>{{ wanted }}</strong>, the account playing on bonk.io. You're signed in here as <strong>{{ request.user.username }}</strong>, and {{ wanted }} isn't signed in on this browser.</p>
       {% endif %}
@@ -37,16 +37,14 @@
       <a class="bv-btn bv-btn--primary" href="{{ add_url }}">Sign in to {{ wanted }}</a>
     </div>
   {% elif can_connect %}
-    <form method="post" class="bv-card bv-form site-form-card">
-      {% csrf_token %}
-      {% if wanted %}<input type="hidden" name="account" value="{{ wanted }}">{% endif %}
-      <p>Press Connect, and this page hands the extension a one-time key for <strong>{{ target.username }}</strong>. It works for {{ minutes }} minutes, once.</p>
-      <button type="submit" class="bv-btn bv-btn--primary">Connect {{ target.username }}</button>
-    </form>
+    {# Making the code failed (the message above says why). #}
+    <div class="bv-card site-form-card">
+      <a class="bv-btn bv-btn--primary" href="{{ request.get_full_path }}">Try again</a>
+    </div>
   {% else %}
     <div class="bv-notice" role="note">
       <i data-lucide="lock" aria-hidden="true"></i>
-      <span>You signed in with a room code, which can't connect the extension. Sign in with your bonk.io password (or on a browser you trust), then come back here.</span>
+      <span>You signed in with a room code, which can't connect the extension. Log in to {{ target.username }} on bonk.io with the extension, or sign in here with your bonk.io password (or on a browser you trust), then come back.</span>
     </div>
   {% endif %}
   <p class="bv-hint">You can sign the extension out any time in <a href="{% url 'players:profile_settings' %}#extension">Settings</a>.</p>

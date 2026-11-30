@@ -44,9 +44,14 @@ urlpatterns = [
         name="apply_visibility_to_all",
     ),
     path(
-        "settings/bonk/disconnect/",
-        views.disconnect_bonk_view,
-        name="disconnect_bonk",
+        "settings/bonk/forget-wear-token/",
+        views.forget_wear_token_view,
+        name="forget_wear_token",
+    ),
+    path(
+        "settings/bonk/keep-wear-token/",
+        views.keep_wear_token_view,
+        name="keep_wear_token",
     ),
     path("tools/xp/", views.xp_calculator, name="xp_calculator"),
     path("tools/xp/player.json", views.xp_calculator_player, name="xp_calculator_player"),

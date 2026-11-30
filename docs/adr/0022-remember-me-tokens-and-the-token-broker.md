@@ -1,6 +1,13 @@
 # ADR 0022: Remember-me tokens, kept on the account link behind one token broker
 
-**Status:** accepted, 2026-11-24 (RFC-0003 Part 2)
+**Status:** accepted, 2026-11-24 (RFC-0003 Part 2). Amended 2026-11-30
+(RFC-0007 phase 3, ADR 0029's amendment): the "Keep me connected for Wear"
+box is gone. Every login keeps the remember-me token it brings, the freshest
+token wins, and Settings' **"Forget Wear token"** (`remember_status =
+opted_out`) replaces Disconnect. It deletes Bonkverse's copy only and keeps
+none until "Keep Wear token again"; a forgotten or replaced token is no
+longer signed out on bonk.io. The decisions below about the box, unticking
+and Disconnect describe the original design.
 
 **Context.** A bonk.io session token lasts about 24 hours, so a player who
 wears skins every few days typed their bonk.io password every time, and every

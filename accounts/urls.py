@@ -42,6 +42,7 @@ urlpatterns = [
     path("api/me/switch/", views.api_switch_account, name="api_switch_account"),
     # The Bonkverse extension (accounts/extension.py, ADR 0029).
     path("extension/connect/", views.extension_connect, name="extension_connect"),
+    path("extension/connect/code/", views.extension_connect_code, name="extension_connect_code"),
     path("staff/bonk-token-check/", views.bonk_token_check, name="bonk_token_check"),
     path("accounts/extension/remove/", views.remove_extension_token, name="remove_extension_token"),
 ]

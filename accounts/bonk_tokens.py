@@ -3,15 +3,27 @@
 Owns: handing out a usable bonk.io session token for an account link
 (`usable_token`), refreshing it with the link's remember-me token through
 login_auto.php when it has expired, storing what a login gives us
-(`store_login`), and disconnecting (`disconnect`).
+(`store_login`) or what the extension forwards (`store_session_token`), the
+player's "Forget Wear token" choice (`forget_wear_token`,
+`keep_wear_token_again`).
 Does not own: the bonk.io calls (integrations/bonk_api.py), the password
 login and its guards (login_attempts.py), or what Wear does with the token
 (skins/views/wear.py).
 
 RFC-0003 Part 2. A player types a bonk.io password once per account and
-device; after that, when "Keep me connected for Wear" was ticked, the link
-keeps bonk.io's remember-me token and the broker swaps it for a fresh
-24-hour session token whenever an action needs one. Measured with the lab
+device; after that the link keeps bonk.io's remember-me token (the "Wear
+token") and the broker swaps it for a fresh 24-hour session token whenever
+an action needs one.
+
+RFC-0007 phase 3 (owner, 2026-11-29/30): there's no "Keep me connected"
+checkbox any more. Every login keeps the Wear token it brings, and the
+freshest token always wins: a newer session token replaces the stored one,
+a newer remember-me token replaces the stored one, and a login that brings
+only a session token (bonk.io without "Remember me", a room code is none)
+leaves a stored remember-me token alone. The only way to keep none is
+"Forget Wear token" in Settings (REMEMBER_OPTED_OUT), which stops
+remember-me tokens from every source until "Keep Wear token again"; session
+tokens are still kept for their day. Measured with the lab
 (2026-11-24, docs/bonk/login-rate-limit.md#remember-me-tokens):
 login_auto.php doesn't count toward the login limit and doesn't rotate the
 remember-me token, a second remember-me login doesn't cancel the first, and
@@ -152,65 +164,125 @@ def usable_token(link: BonkAccountLink, *, force_refresh: bool = False) -> str:
         return _refresh(link)
 
 
-def store_login(link: BonkAccountLink, result: BonkLoginResult, *, remember: bool) -> None:
-    """Store what a successful password login gave for `link`: the session
+def store_login(link: BonkAccountLink, result: BonkLoginResult) -> None:
+    """Store what a successful bonk.io login gave for `link`: the session
     token, its expiry, the active slot, and the remember-me token when the
-    player asked to stay connected.
+    login brought one. The freshest token wins (module docstring).
 
-    Unticking "Keep me connected" revokes a remember-me token stored before
-    (login_clearauto.php), so Bonkverse keeps none.
+    After "Forget Wear token" a remember-me token is never kept. A token
+    that's replaced or dropped is never signed out on bonk.io (owner,
+    2026-11-30): one the extension forwarded is also what logs that browser
+    in on bonk.io, and one from a Bonkverse login simply lapses unused.
     """
     fields = _session_fields(result)
-    if remember and result.remember_token:
+    if result.remember_token and link.remember_status != BonkAccountLink.REMEMBER_OPTED_OUT:
         fields.update(
             remember_token_encrypted=BonkAccountLink.encrypt_token(result.remember_token),
             remember_status=BonkAccountLink.REMEMBER_ACTIVE,
         )
-    elif not remember:
-        _revoke_stored_remember_token(link)
-        fields.update(remember_token_encrypted=None, remember_status=BonkAccountLink.REMEMBER_NONE)
     _update(link, **fields)
 
 
-def disconnect(link: BonkAccountLink) -> None:
-    """Forget the link's bonk.io connection: revoke its remember-me token on
-    bonk.io (login_clearauto.php), then delete both stored tokens. The link
-    itself (who owns which bonk.io account) stays."""
-    _revoke_stored_remember_token(link)
+def store_session_token(link: BonkAccountLink, token: str) -> bool:
+    """Keep a session token the extension forwarded for `link` (its `uid`
+    already matched by the caller), if it lasts longer than the stored one.
+    Not checked with bonk.io (owner, 2026-11-30): a bad one is refused at
+    the next Wear, which then refreshes with the remember-me token or asks
+    for the password. The active slot stays as it was. Returns whether it
+    was kept."""
+    expires_at = BonkAccountLink.expiry_for(token)
+    if expires_at is None or expires_at <= timezone.now():
+        return False
+    if link.bonk_token() and link.token_expires_at and link.token_expires_at >= expires_at:
+        return False
     _update(
         link,
-        token_encrypted=None,
-        token_expires_at=None,
-        remember_token_encrypted=None,
-        remember_status=BonkAccountLink.REMEMBER_NONE,
+        token_encrypted=BonkAccountLink.encrypt_token(token),
+        token_expires_at=expires_at,
     )
-    logger.info("bonk.io connection disconnected | link=%s", link.pk)
+    return True
+
+
+def keeps_remember_token(link: BonkAccountLink, remember_token: str) -> bool:
+    """Whether `remember_token` is the one `link` already keeps."""
+    stored = link.remember_token()
+    return stored is not None and stored == remember_token
+
+
+def wear_token_opted_out(name: str) -> bool:
+    """Whether the bonk.io account `name` chose "Forget Wear token": then a
+    password login doesn't ask bonk.io for a remember-me token at all.
+    Checked before the login, by the typed name."""
+    from core.bonk.usernames import same_name
+
+    linked = BonkAccountLink.objects.filter(
+        bonk_player__username__iexact=name,
+        remember_status=BonkAccountLink.REMEMBER_OPTED_OUT,
+    ).values_list("bonk_player__username", flat=True)
+    return any(same_name(each, name) for each in linked)
+
+
+def forget_wear_token(link: BonkAccountLink) -> None:
+    """Settings' "Forget Wear token": delete the remember-me token and keep
+    none from now on (from a password login, the Wear popup or the
+    extension) until `keep_wear_token_again`. Today's session token stays:
+    Wear works until it expires.
+
+    Bonkverse's copy only: it isn't signed out on bonk.io (owner,
+    2026-11-30), because a token the extension forwarded is the one that
+    logs that browser in on bonk.io ("Remember me")."""
+    _update(
+        link,
+        remember_token_encrypted=None,
+        remember_status=BonkAccountLink.REMEMBER_OPTED_OUT,
+    )
+    logger.info("Wear token forgotten | link=%s", link.pk)
+
+
+def keep_wear_token_again(link: BonkAccountLink) -> None:
+    """Undo "Forget Wear token": the next login (or the extension) keeps one."""
+    if link.remember_status == BonkAccountLink.REMEMBER_OPTED_OUT:
+        _update(link, remember_status=BonkAccountLink.REMEMBER_NONE)
 
 
 def forget_remember_token(link: BonkAccountLink) -> None:
     """Revoke the link's remember-me token on bonk.io and delete it here,
-    keeping the session token (revoke_bonk_remember_tokens)."""
+    keeping the session token (revoke_bonk_remember_tokens, an operator's
+    tool: the next login keeps one again, unlike "Forget Wear token")."""
     _revoke_stored_remember_token(link)
-    _update(link, remember_token_encrypted=None, remember_status=BonkAccountLink.REMEMBER_NONE)
+    status = (
+        BonkAccountLink.REMEMBER_OPTED_OUT
+        if link.remember_status == BonkAccountLink.REMEMBER_OPTED_OUT
+        else BonkAccountLink.REMEMBER_NONE
+    )
+    _update(link, remember_token_encrypted=None, remember_status=status)
 
 
 def connection(link: BonkAccountLink | None) -> dict:
-    """What the settings page shows for a link's connection (no secrets).
+    """What the settings page shows for a link's Wear token (no secrets).
 
-    `state` is "remembered" (stays connected, refreshed when needed),
-    "connected" (until `until`), or "disconnected".
+    `state` is "remembered" (Wear works, refreshed when needed), "connected"
+    (Wear works until `until`), or "disconnected" (Wear needs the password
+    once). `opted_out`: the player chose "Forget Wear token".
     """
     if link is None:
-        return {"state": "disconnected"}
+        return {"state": "disconnected", "opted_out": False}
+    opted_out = link.remember_status == BonkAccountLink.REMEMBER_OPTED_OUT
+    base = {"username": link.bonk_player.username, "opted_out": opted_out}
     if link.remember_status == BonkAccountLink.REMEMBER_ACTIVE:
-        return {"state": "remembered", "username": link.bonk_player.username}
+        return {"state": "remembered", **base}
     if link.bonk_token() and link.token_expires_at:
-        return {
-            "state": "connected",
-            "username": link.bonk_player.username,
-            "until": link.token_expires_at,
-        }
-    return {"state": "disconnected", "username": link.bonk_player.username}
+        return {"state": "connected", "until": link.token_expires_at, **base}
+    return {"state": "disconnected", **base}
+
+
+def wear_works(user) -> bool:
+    """Whether Wear can act as `user` without its password: one of its links
+    keeps a remember-me token, or a session token that hasn't expired."""
+    for link in BonkAccountLink.objects.filter(user=user, active=True):
+        if link.remember_status == BonkAccountLink.REMEMBER_ACTIVE or link.bonk_token():
+            return True
+    return False
 
 
 def _fresh_session_token(link: BonkAccountLink) -> str | None:
@@ -272,6 +344,10 @@ def _revoke_stored_remember_token(link: BonkAccountLink) -> None:
     remember = link.remember_token()
     if remember is None:
         return
+    _revoke_remember_token(link, remember)
+
+
+def _revoke_remember_token(link: BonkAccountLink, remember: str) -> None:
     result = get_client().clear_auto(remember)
     if not result.ok:
         # The stored copy is deleted anyway; bonk.io's copy lapses unused.
@@ -283,11 +359,15 @@ def _revoke_stored_remember_token(link: BonkAccountLink) -> None:
 
 
 def _session_fields(result: BonkLoginResult) -> dict:
-    return {
+    fields = {
         "token_encrypted": BonkAccountLink.encrypt_token(result.token),
         "token_expires_at": BonkAccountLink.expiry_for(result.token),
-        "active_slot": result.active_slot.number if result.active_slot else None,
     }
+    # A session token the extension forwarded comes without the login's
+    # answer: the active slot stays as the last login left it.
+    if result.active_slot is not None:
+        fields["active_slot"] = result.active_slot.number
+    return fields
 
 
 def _update(link: BonkAccountLink, **fields) -> None:

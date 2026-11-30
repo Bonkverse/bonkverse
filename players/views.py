@@ -14,10 +14,11 @@ from accounts.services import (
     account_rows,
     active_link,
     bonk_connection,
-    disconnect_bonk,
     discord_settings,
     extension_settings,
+    forget_wear_token,
     group_member_ids,
+    keep_wear_token_again,
     main_signed_in_here,
     trusted_browsers,
     one_click_browsers,
@@ -264,24 +265,39 @@ def apply_visibility_to_all(request):
 
 
 def _bonk_connection(request) -> dict:
-    """This browser's bonk.io connection, for the settings page (RFC-0003
-    Part 2): "remembered" (stays connected, refreshed when Wear needs it),
-    "connected" until a time (about a day after login), or "disconnected".
-    From the account link, through the token broker (no secrets)."""
+    """This browser's Wear token, for the settings page (RFC-0003 Part 2,
+    RFC-0007 phase 3): "remembered" (Wear works, refreshed when needed),
+    "connected" until a time (about a day after a login), or "disconnected"
+    (Wear needs the password once), and whether the player chose "Forget
+    Wear token". From the account link, through the token broker (no
+    secrets)."""
     return bonk_connection(active_link(request))
 
 
 @login_required
 @require_POST
 @limit("write")
-def disconnect_bonk_view(request):
-    """Settings' "Disconnect": revoke the remember-me token on bonk.io and
-    forget both tokens. The account stays linked; the next Wear asks for the
-    password."""
+def forget_wear_token_view(request):
+    """Settings' "Forget Wear token": Bonkverse deletes its copy of the
+    bonk.io remember-me token and keeps none from any login until "Keep Wear
+    token again". Today's session token still works until it expires."""
     link = active_link(request)
     if link is not None:
-        disconnect_bonk(link)
+        forget_wear_token(link)
     messages.success(
-        request, "Disconnected from bonk.io. Wear will ask for your password next time."
+        request, "Wear token forgotten. After today, Wear needs your password each time."
     )
-    return redirect("players:profile_settings")
+    return redirect(reverse("players:profile_settings") + "#wear-token")
+
+
+@login_required
+@require_POST
+@limit("write")
+def keep_wear_token_view(request):
+    """Settings' "Keep Wear token again": undo "Forget Wear token". The next
+    login (or the extension) keeps one."""
+    link = active_link(request)
+    if link is not None:
+        keep_wear_token_again(link)
+    messages.success(request, "Bonkverse will keep a Wear token the next time you sign in.")
+    return redirect(reverse("players:profile_settings") + "#wear-token")

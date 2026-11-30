@@ -2,7 +2,8 @@
 <div class="modal-overlay" id="bonk-login-modal" data-login-url="{% url 'skins:bonk_login_for_wear' %}">
   <div class="modal-box">
     <div class="modal-header">
-      <h2 class="modal-title">Connect bonk.io</h2>
+      {# bv-wear.js puts the account's name in: "To wear on {name}, sign in with its password once". #}
+      <h2 class="modal-title" id="bonk-login-title">Sign in with your bonk.io password once</h2>
       <button class="modal-close-btn" id="bonk-login-modal-close">
         <i data-lucide="x"></i>
       </button>
@@ -20,13 +21,8 @@
         <label class="modal-label" for="bonk-password">Bonk.io Password</label>
         <input class="modal-input" id="bonk-password" name="bonk_password" type="password" required>
 
-        {# Remember-me (RFC-0003 Part 2): ticked by default. #}
-        <label class="bv-check">
-          <input type="checkbox" name="bonk_remember" value="1" checked>
-          <span>Keep me connected for Wear
-            <span class="bv-muted">· Bonkverse keeps a bonk.io sign-in token (never your password). Disconnect in Settings.</span>
-          </span>
-        </label>
+        {# The Wear token (RFC-0007 phase 3): always kept unless "Forget Wear token" in Settings. #}
+        <p class="modal-hint">After this, Wear works without your password. You can forget the token in Settings.</p>
 
         {# The "not a bot" check goes here when the server asks for it (bot_check in the reply; core/js/bv-wear.js). #}
         <div id="bonk-login-bot-check"></div>

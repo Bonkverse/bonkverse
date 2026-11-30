@@ -2,8 +2,9 @@
 
 Wear and every later bonk.io action get their token here: the stored session
 token while it's good, else a fresh one from bonk.io's login_auto.php with the
-remember-me token "Keep me connected for Wear" stored. These tests pin what's
-sent to bonk.io, what's stored, and when only the password will do.
+stored remember-me token (the Wear token). These tests pin what's sent to
+bonk.io, what's stored (the freshest token wins; "Forget Wear token" keeps
+none), and when only the password will do.
 """
 
 import logging
@@ -15,13 +16,14 @@ import pytest
 import requests
 from django.core.cache import cache
 from django.core.management import call_command
+from django.test import Client
 from django.utils import timezone
 
 from accounts import bonk_tokens
 from accounts.models import BonkAccountLink
 from integrations.bonk_api import LOGIN_SCRIPT, rate_limit_cooldowns
 from tests.conftest import connect_bonk, load_bonk_fixture, make_bonk_token
-from tests.factories import SkinFactory
+from tests.factories import BonkPlayerFactory, SkinFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -53,6 +55,18 @@ def expired_link(logged_in_client, user):
         user,
         token=make_bonk_token(exp=time.time() - 60),
         expires_in=-60,
+        remember_token=REMEMBER,
+    )
+
+
+@pytest.fixture
+def connected_link(logged_in_client, user):
+    """A link whose session token is good for six hours, with a remember-me token."""
+    return connect_bonk(
+        logged_in_client,
+        user,
+        token=make_bonk_token(exp=time.time() + 6 * 3600),
+        expires_in=6 * 3600,
         remember_token=REMEMBER,
     )
 
@@ -178,45 +192,98 @@ class TestUsableToken:
         assert make_bonk_token(exp=exp) not in caplog.text
 
 
-class TestStoreLoginAndDisconnect:
-    def test_unticking_keep_me_connected_revokes_the_old_remember_me_token(
+class TestStoreLoginKeepsTheFreshestToken:
+    """RFC-0007 phase 3 (owner, 2026-11-29/30): no checkbox; the freshest
+    token wins; only "Forget Wear token" keeps none; a replaced or forgotten
+    token is never signed out on bonk.io (Bonkverse's copy only)."""
+
+    def _login(self, *, remember_token=None):
+        from integrations.bonk_api import BonkLoginResult
+        from core.bonk import BonkUsername
+
+        return BonkLoginResult(
+            ok=True,
+            token=make_bonk_token(exp=time.time() + 86400),
+            username=BonkUsername("TestPlayer"),
+            bonk_id=1234567,
+            remember_token=remember_token,
+        )
+
+    def test_a_login_without_a_remember_me_token_keeps_the_stored_one(
         self, expired_link, mocked_http
     ):
-        from integrations.bonk_api import get_client
+        bonk_tokens.store_login(expired_link, self._login())
 
-        mocked_http.post(LOGIN_URL, json=load_bonk_fixture("login_success"))
-        clear = mocked_http.post(CLEARAUTO_URL, json=load_bonk_fixture("login_clearauto_success"))
-        result = get_client().login("TestPlayer", "pw")
-
-        bonk_tokens.store_login(expired_link, result, remember=False)
-
-        assert _sent_form(clear.calls[0]) == {"rememberToken": REMEMBER}
         link = BonkAccountLink.objects.get(pk=expired_link.pk)
-        assert link.remember_token_encrypted is None
-        assert link.remember_status == BonkAccountLink.REMEMBER_NONE
-        assert link.bonk_token() == "SCRUBBED-TEST-TOKEN-abc123"
+        assert link.remember_token() == REMEMBER
+        assert link.bonk_token() is not None
+        assert len(mocked_http.calls) == 0
 
-    def test_disconnect_revokes_on_bonk_and_forgets_both_tokens(self, expired_link, mocked_http):
-        clear = mocked_http.post(CLEARAUTO_URL, json=load_bonk_fixture("login_clearauto_success"))
+    def test_a_newer_remember_me_token_replaces_the_stored_one_without_signing_it_out(
+        self, expired_link, mocked_http
+    ):
+        bonk_tokens.store_login(expired_link, self._login(remember_token="n" * 64))
 
-        bonk_tokens.disconnect(expired_link)
+        assert BonkAccountLink.objects.get(pk=expired_link.pk).remember_token() == "n" * 64
+        assert len(mocked_http.calls) == 0
 
-        assert len(clear.calls) == 1
+    def test_after_forget_wear_token_none_is_kept(self, expired_link, mocked_http):
+        bonk_tokens.forget_wear_token(expired_link)
+        bonk_tokens.store_login(expired_link, self._login(remember_token="n" * 64))
+
         link = BonkAccountLink.objects.get(pk=expired_link.pk)
-        assert link.token_encrypted is None
+        assert link.remember_status == BonkAccountLink.REMEMBER_OPTED_OUT
         assert link.remember_token_encrypted is None
-        # Who owns which bonk.io account stays.
-        assert link.active
+        # Session tokens still are, for their day.
+        assert link.bonk_token() is not None
+        assert len(mocked_http.calls) == 0
 
-    def test_disconnect_forgets_the_token_even_if_bonk_is_down(self, expired_link, mocked_http):
-        mocked_http.post(CLEARAUTO_URL, body=requests.ConnectionError("down"))
+    def test_forget_wear_token_keeps_today_s_session_token(self, connected_link, mocked_http):
+        bonk_tokens.forget_wear_token(connected_link)
 
-        bonk_tokens.disconnect(expired_link)
+        link = BonkAccountLink.objects.get(pk=connected_link.pk)
+        assert link.remember_token_encrypted is None
+        assert link.bonk_token() is not None
+        assert len(mocked_http.calls) == 0  # never signed out on bonk.io
 
-        assert BonkAccountLink.objects.get(pk=expired_link.pk).remember_token_encrypted is None
+    def test_keep_wear_token_again_lets_the_next_login_keep_one(self, expired_link):
+        bonk_tokens.forget_wear_token(expired_link)
+        bonk_tokens.keep_wear_token_again(expired_link)
+        bonk_tokens.store_login(expired_link, self._login(remember_token="n" * 64))
+
+        link = BonkAccountLink.objects.get(pk=expired_link.pk)
+        assert link.remember_status == BonkAccountLink.REMEMBER_ACTIVE
+
+    def test_a_session_token_keeps_the_active_slot(self, expired_link):
+        BonkAccountLink.objects.filter(pk=expired_link.pk).update(active_slot=3)
+        expired_link.refresh_from_db()
+
+        bonk_tokens.store_login(expired_link, self._login())
+
+        assert BonkAccountLink.objects.get(pk=expired_link.pk).active_slot == 3
 
 
-class TestRememberMeOnTheLoginForm:
+class TestStoreSessionToken:
+    def test_a_longer_lasting_token_replaces_the_stored_one(self, connected_link):
+        newer = make_bonk_token(exp=time.time() + 20 * 3600)
+
+        assert bonk_tokens.store_session_token(connected_link, newer)
+        assert BonkAccountLink.objects.get(pk=connected_link.pk).bonk_token() == newer
+
+    def test_an_older_token_doesn_t(self, connected_link):
+        older = make_bonk_token(exp=time.time() + 600)
+
+        assert not bonk_tokens.store_session_token(connected_link, older)
+        assert BonkAccountLink.objects.get(pk=connected_link.pk).bonk_token() != older
+
+    def test_an_expired_or_unreadable_token_doesn_t(self, connected_link):
+        assert not bonk_tokens.store_session_token(
+            connected_link, make_bonk_token(exp=time.time() - 10)
+        )
+        assert not bonk_tokens.store_session_token(connected_link, "not-a-jwt")
+
+
+class TestTheLoginAlwaysAsksForAWearToken:
     def _login(self, client, mocked_http, **extra):
         answer = load_bonk_fixture("login_success")
         answer["rememberToken"] = REMEMBER
@@ -224,26 +291,38 @@ class TestRememberMeOnTheLoginForm:
         client.post("/login/", {"username": "TestPlayer", "password": "hunter2", **extra})
         return call
 
-    def test_ticked_keeps_the_remember_me_token(self, client, mocked_http):
-        call = self._login(client, mocked_http, remember="on")
+    def test_a_password_login_keeps_the_wear_token(self, client, mocked_http):
+        call = self._login(client, mocked_http)
 
         assert _sent_form(call.calls[0])["remember"] == "true"
         link = BonkAccountLink.objects.get(bonk_player__bonk_id=1234567)
         assert link.remember_token() == REMEMBER
         assert link.remember_status == BonkAccountLink.REMEMBER_ACTIVE
 
-    def test_unticked_keeps_none(self, client, mocked_http):
+    def test_an_old_page_s_unticked_box_changes_nothing(self, client, mocked_http):
+        """The box is gone; a form from before it went still keeps one."""
+        call = self._login(client, mocked_http, remember="")
+
+        assert _sent_form(call.calls[0])["remember"] == "true"
+
+    def test_after_forget_wear_token_bonk_io_isn_t_asked_for_one(self, client, mocked_http):
+        player = UserFactory(username="TestPlayer")
+        bonk_player = BonkPlayerFactory(bonk_id=1234567, username="TestPlayer")
+        link = connect_bonk(Client(), player, player=bonk_player, remember_token=REMEMBER)
+        bonk_tokens.forget_wear_token(link)
+
         call = self._login(client, mocked_http)
 
         assert _sent_form(call.calls[0])["remember"] == "false"
-        link = BonkAccountLink.objects.get(bonk_player__bonk_id=1234567)
+        link = BonkAccountLink.objects.get(pk=link.pk)
+        assert link.remember_status == BonkAccountLink.REMEMBER_OPTED_OUT
         assert link.remember_token_encrypted is None
 
-    def test_the_box_starts_ticked(self, client):
+    def test_the_page_has_no_checkbox(self, client):
         page = client.get("/login/").content.decode()
 
-        assert "Keep me connected for Wear" in page
-        assert 'name="remember"' in page and "checked" in page
+        assert "Keep me connected" not in page
+        assert 'name="remember"' not in page
 
 
 class TestWearWithTheBroker:
@@ -293,20 +372,31 @@ class TestWearWithTheBroker:
         response = logged_in_client.post(f"/api/skins/{SkinFactory().id}/wear/")
 
         assert response.status_code == 401
-        assert response.json() == {"ok": False, "auth": "bonk"}
+        assert response.json()["auth"] == "bonk"
 
 
-class TestDisconnectView:
-    URL = "/settings/bonk/disconnect/"
+class TestForgetWearTokenInSettings:
+    URL = "/settings/bonk/forget-wear-token/"
+    AGAIN = "/settings/bonk/keep-wear-token/"
 
-    def test_disconnects_the_active_link(self, logged_in_client, expired_link, mocked_http):
-        mocked_http.post(CLEARAUTO_URL, json=load_bonk_fixture("login_clearauto_success"))
-
+    def test_forgets_the_active_link_s_wear_token(
+        self, logged_in_client, expired_link, mocked_http
+    ):
         response = logged_in_client.post(self.URL)
 
         assert response.status_code == 302
         link = BonkAccountLink.objects.get(pk=expired_link.pk)
-        assert link.token_encrypted is None and link.remember_token_encrypted is None
+        assert link.remember_token_encrypted is None
+        assert link.remember_status == BonkAccountLink.REMEMBER_OPTED_OUT
+        assert len(mocked_http.calls) == 0  # Bonkverse's copy only
+
+    def test_keep_wear_token_again_undoes_it(self, logged_in_client, expired_link):
+        logged_in_client.post(self.URL)
+
+        logged_in_client.post(self.AGAIN)
+
+        link = BonkAccountLink.objects.get(pk=expired_link.pk)
+        assert link.remember_status == BonkAccountLink.REMEMBER_NONE
 
     def test_get_changes_nothing(self, logged_in_client, expired_link):
         assert logged_in_client.get(self.URL).status_code == 405
