@@ -61,6 +61,8 @@ Used by login, friend sync and wearing skins (`integrations/bonk_api.py`,
 | `ONE_CLICK_SIGN_IN_DAYS` | `30` days a browser signs an account back in with one click after its last password or room-code proof (ADR 0025) |
 | `BONXBOT_DATABASE_URL` | unset. Only while running a one-time BonxBot import (`import_bonxbot_skins`, `import_bonxbot_links`): BonxBot's database URL, read only. Delete it afterwards (runbook) |
 | `DISCORD_CONNECT_ENABLED` | empty = Settings' Discord card ("Get a code for /connect") is hidden. Set `1` when BonxBot's `/connect` uses the site (ADR 0028) |
+| `EXTENSION_LATEST_VERSION` | The newest published Bonkverse extension version (e.g. `1.2.0`). `/api/ext/v1/version/` answers it, and older copies of the extension tell the player to update. Set it once the new version is live in the stores; empty = no reminders |
+| `EXTENSION_CHROME_URL`, `EXTENSION_FIREFOX_URL` | The extension's store pages, linked from the update reminder (empty = no link) |
 | `EXTENSION_API_ENABLED` | empty = the extension's API (`/api/ext/v1/`), the connect page and Settings' extension card are off (404 / hidden). `staff` = on only for staff accounts (to try it on the live site; everyone else gets 404 and sees nothing). `1` = on for everyone, when the extension that uses them ships (ADR 0029) |
 
 The `BONK_LOGIN_*` guards and the Turnstile check are explained in

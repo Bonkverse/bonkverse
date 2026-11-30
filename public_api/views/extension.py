@@ -203,3 +203,22 @@ def wear(request, token):
     except Exception:  # bonk.io applied it: never answer an error for that
         logger.exception("could not log an extension wear")
     return ok({"account": account.username, "slot": slot.number, "skin_id": skin.pk})
+
+
+@csrf_exempt
+@limit("extension")
+def version(request):
+    """GET: the newest extension version, so an older one can tell the player
+    to update. Always on, unlike the sign-in (EXTENSION_API_ENABLED): set
+    EXTENSION_LATEST_VERSION when a new version is published. `latest` is
+    null until then; the store links are null when not set."""
+    if request.method != "GET":
+        return fail("method_not_allowed", 405)
+    return ok(
+        {
+            "latest": settings.EXTENSION_LATEST_VERSION or None,
+            "chrome_url": settings.EXTENSION_CHROME_URL or None,
+            "firefox_url": settings.EXTENSION_FIREFOX_URL or None,
+        },
+        cache_seconds=3600,
+    )
