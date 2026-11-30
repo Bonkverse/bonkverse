@@ -10,7 +10,11 @@
   <div class="bv-page-header">
     <div class="bv-page-header__text">
       <h1>Connect the Bonkverse extension</h1>
-      <p class="bv-muted">The extension signs in as <strong>{{ request.user.username }}</strong> on this browser. If you're signed in on bonk.io with "remember me", it connects by itself and you don't need this page.</p>
+      {% if target %}
+        <p class="bv-muted">This links <strong>{{ target.username }}</strong> to the extension on this browser. If you log in on bonk.io with "remember me", it links by itself and you don't need this page.</p>
+      {% else %}
+        <p class="bv-muted">The extension asked to link <strong>{{ wanted }}</strong>, the account playing on bonk.io. You're signed in here as <strong>{{ request.user.username }}</strong>, and {{ wanted }} isn't signed in on this browser.</p>
+      {% endif %}
     </div>
   </div>
 
@@ -20,18 +24,24 @@
       <p id="ext-connect-waiting" role="status">Connecting…</p>
       <p id="ext-connect-done" class="bv-notice" role="status" hidden>
         <i data-lucide="circle-check" aria-hidden="true"></i>
-        <span>Connected. The extension is signed in as {{ request.user.username }}. You can close this page.</span>
+        <span>Connected. The extension knows {{ target.username }} now. You can close this page.</span>
       </p>
       <p id="ext-connect-missing" class="bv-notice bv-notice--danger" role="status" hidden>
         <i data-lucide="puzzle" aria-hidden="true"></i>
-        <span>The Bonkverse extension didn't answer. Check it's installed and turned on for bonkverse.io, then <a href="{% url 'accounts:extension_connect' %}">try again</a>.</span>
+        <span>The Bonkverse extension didn't answer. Check it's installed and turned on for bonkverse.io, then <a href="{{ request.get_full_path }}">try again</a>.</span>
       </p>
+    </div>
+  {% elif not target %}
+    <div class="bv-card site-form-card">
+      <p>Sign in to {{ wanted }} on this browser first (it joins your account menu), then come back here to link it.</p>
+      <a class="bv-btn bv-btn--primary" href="{{ add_url }}">Sign in to {{ wanted }}</a>
     </div>
   {% elif can_connect %}
     <form method="post" class="bv-card bv-form site-form-card">
       {% csrf_token %}
-      <p>Press Connect, and this page hands the extension a one-time key for your account. It works for {{ minutes }} minutes, once.</p>
-      <button type="submit" class="bv-btn bv-btn--primary">Connect</button>
+      {% if wanted %}<input type="hidden" name="account" value="{{ wanted }}">{% endif %}
+      <p>Press Connect, and this page hands the extension a one-time key for <strong>{{ target.username }}</strong>. It works for {{ minutes }} minutes, once.</p>
+      <button type="submit" class="bv-btn bv-btn--primary">Connect {{ target.username }}</button>
     </form>
   {% else %}
     <div class="bv-notice" role="note">

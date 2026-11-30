@@ -623,21 +623,30 @@ def extension_connect(request):
     POST: a one-time code, handed to the extension by the page's script
     (never shown to type anywhere). 404 while the extension sign-in is off
     (or on for staff only and this isn't a staff account)."""
-    if not extension.open_to(request.user):
+    # The extension asks for the account playing on bonk.io (`?account=`),
+    # which may be another one in this browser's account menu.
+    wanted = (request.GET.get("account") or request.POST.get("account") or "").strip()[:40]
+    target = extension.connect_target(request, wanted)
+    if not extension.open_to(target or request.user):
         raise Http404
     code = None
-    if request.method == "POST":
+    if request.method == "POST" and target is not None:
         try:
-            code = extension.make_connect_code(request)
+            code = extension.make_connect_code(request, target)
         except groups.NotAllowed as refusal:
             messages.error(request, refusal.message)
+    here = request.path + (f"?{urlencode({'account': wanted})}" if wanted else "")
     return render(
         request,
         "accounts/extension_connect.html",
         {
             "code": code,
-            "can_connect": extension.signed_in_by_own_proof(request),
+            "target": target,
+            "wanted": wanted,
+            "can_connect": target is not None and extension.signed_in_by_own_proof(request, target),
             "minutes": extension.CODE_MINUTES,
+            "add_url": f"{reverse('accounts:login')}?"
+            + urlencode({"add": 1, "username": wanted, "next": here}),
         },
     )
 

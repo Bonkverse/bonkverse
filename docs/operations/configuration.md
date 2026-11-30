@@ -63,7 +63,7 @@ Used by login, friend sync and wearing skins (`integrations/bonk_api.py`,
 | `DISCORD_CONNECT_ENABLED` | empty = Settings' Discord card ("Get a code for /connect") is hidden. Set `1` when BonxBot's `/connect` uses the site (ADR 0028) |
 | `EXTENSION_LATEST_VERSION` | The newest published Bonkverse extension version (e.g. `1.2.0`). `/api/ext/v1/version/` answers it, and older copies of the extension tell the player to update. Set it once the new version is live in the stores; empty = no reminders |
 | `EXTENSION_CHROME_URL`, `EXTENSION_FIREFOX_URL` | The extension's store pages, linked from the update reminder (empty = no link) |
-| `EXTENSION_API_ENABLED` | empty = the extension's API (`/api/ext/v1/`), the connect page and Settings' extension card are off (404 / hidden). `staff` = on only for staff accounts (to try it on the live site; everyone else gets 404 and sees nothing). `1` = on for everyone, when the extension that uses them ships (ADR 0029) |
+| `EXTENSION_API_ENABLED` | empty = the extension's API (`/api/ext/v1/`), the connect page and Settings' extension card are off (404 / hidden). `staff` = on only for staff accounts and the accounts in a staff account's group (to try it on the live site; everyone else gets 404 and sees nothing). `1` = on for everyone, when the extension that uses them ships (ADR 0029) |
 
 The `BONK_LOGIN_*` guards and the Turnstile check are explained in
 [bonk/login-rate-limit.md](../bonk/login-rate-limit.md#what-bonkverse-does-about-it).
