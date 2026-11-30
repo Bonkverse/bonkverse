@@ -698,7 +698,7 @@ def me(token: ExtensionToken) -> dict:
         "group": names or [user.username],
         # "works", or "needs_password": the one set of words (owner, 2026-11-29).
         "wear": "works" if wear_works else "needs_password",
-        # Older extension versions (before 1.2) read this.
+        # Extension builds from before BonkverseExtension#37 read this.
         "connected_for_wear": wear_works,
         "source": token.source,
     }

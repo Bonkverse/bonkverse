@@ -19,7 +19,7 @@ login_auto.php), else the login's session token (checked with friends.php).
     POST signout/                                   → {}
 
 `wear` is "works" or "needs_password"; `connected_for_wear` is the same as a
-boolean, for extension versions before 1.2.
+boolean, for extension builds from before BonkverseExtension#37.
 
 The extension's background script calls these with the extension's host
 permission, so no cookies or CSRF tokens are involved (csrf_exempt). Only

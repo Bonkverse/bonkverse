@@ -142,7 +142,8 @@ login proves who's playing, not only "Remember me" logins.
   with `account`, and the popup says "To wear on {account}, sign in with its
   password once". One set of words: "Wear works" / "needs your password
   once"; `me/` answers `wear: "works" | "needs_password"`
-  (`connected_for_wear` stays for extension versions before 1.2).
+  (`connected_for_wear` stays for extension builds from before
+  BonkverseExtension#37).
 - **Alts follow a linked main.** `POST alt/ {account}` with the group
   main's key makes a key (`source = from_main`) on the same install for
   another account in its group. Never the reverse (`not_main`): an alt's
