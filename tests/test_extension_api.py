@@ -524,6 +524,31 @@ def test_during_bonks_pause_the_site_wide_cap_isn_t_spent(client, mocked_http, s
     assert _session(client, mocked_http).status_code == 201
 
 
+def test_a_typed_bonk_password_signs_a_signed_out_install_back_in(client, keyed, mocked_http):
+    """Typing the password with Remember me is asking to sign in; bonk's
+    automatic login isn't."""
+    key, _ = keyed
+    _post(client, "signout/", key=key)
+    assert _session(client, mocked_http).status_code == 403
+
+    mocked_http.post(LOGIN_AUTO_URL, json=_auto_answer())
+    typed = _post(client, "session/", {"remember_token": REMEMBER, "typed": True})
+
+    assert typed.status_code == 201
+    assert not ExtensionToken.objects.filter(signed_out=True).exists()
+    assert _session(client, mocked_http).status_code == 201  # the hold is gone
+
+
+def test_typed_must_be_true_not_just_truthy(client, keyed, mocked_http):
+    key, _ = keyed
+    _post(client, "signout/", key=key)
+    mocked_http.post(LOGIN_AUTO_URL, json=_auto_answer())
+
+    response = _post(client, "session/", {"remember_token": REMEMBER, "typed": "yes"})
+
+    assert response.status_code == 403
+
+
 def test_another_install_can_still_sign_in_after_one_signed_out(client, keyed, mocked_http):
     key, _ = keyed
     _post(client, "signout/", key=key)

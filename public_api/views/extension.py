@@ -5,7 +5,7 @@ Owns: what each endpoint takes and answers; the key check
 Does not own: making or checking keys (accounts/extension.py) or Wear
 (skins/wearing.py).
 
-    POST session/            {remember_token, install_id?}  → {key, account, group}   (no key needed)
+    POST session/            {remember_token, install_id, typed?}  → {key, account, group}   (no key needed)
     POST connect/            {code, install_id?}            → {key, account, group}   (no key needed)
 
 `install_id` is a random id the extension keeps for its install (8-64 of
@@ -127,6 +127,7 @@ def session(request):
             token,
             user_agent=request.headers.get("User-Agent", ""),
             install_id=body.get("install_id", ""),
+            typed=body.get("typed") is True,
             # One counter for the whole site, spent just before bonk.io.
             spend_budget=lambda: hit(
                 request, "extension_signin_all", group="extension_session", key="everyone"

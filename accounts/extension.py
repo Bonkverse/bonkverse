@@ -129,7 +129,9 @@ def _signed_out() -> ExtensionProblem:
     )
 
 
-def _issue(user: BonkUser, source: str, user_agent: str, install_id: str) -> Issued:
+def _issue(
+    user: BonkUser, source: str, user_agent: str, install_id: str, *, typed: bool = False
+) -> Issued:
     key = KEY_PREFIX + secrets.token_urlsafe(KEY_BYTES)
     now = timezone.now()
     with transaction.atomic():
@@ -140,6 +142,7 @@ def _issue(user: BonkUser, source: str, user_agent: str, install_id: str) -> Iss
         mine = ExtensionToken.objects.filter(user=user)
         if (
             source == ExtensionToken.BONK_REMEMBER
+            and not typed
             and mine.filter(install_id=install_id, signed_out=True).exists()
         ):
             raise _signed_out()
@@ -147,9 +150,10 @@ def _issue(user: BonkUser, source: str, user_agent: str, install_id: str) -> Iss
         # after one ended) replaces its own old rows, sign-out mark
         # included; never another device's.
         mine.filter(install_id=install_id).delete()
-        if source == ExtensionToken.SITE_CONNECT:
-            # The connect page proves the person at this browser: any
-            # sign-out mark on the install ends, whichever account made it.
+        if source == ExtensionToken.SITE_CONNECT or typed:
+            # The connect page, or a bonk.io password typed with "Remember
+            # me": the person at this browser asked to sign in. Any sign-out
+            # mark on the install ends, whichever account made it.
             ExtensionToken.objects.filter(install_id=install_id, signed_out=True).delete()
         # Keys idle past KEY_IDLE_DAYS no longer work: end them, so they don't
         # count toward MAX_LIVE_KEYS.
@@ -187,9 +191,18 @@ def exchange_remember_token(
     *,
     user_agent: str = "",
     install_id: str = "",
+    typed: bool = False,
     spend_budget: Callable[[], int | None] = lambda: None,
 ) -> Issued:
     """A key for the bonk.io account a remember-me token belongs to.
+
+    `typed`: the extension saw the token in the answer to a password the
+    person just typed on bonk.io (login_legacy.php), not in bonk's own
+    automatic login or storage. That's someone asking to sign in, so it
+    signs a signed-out install back in, like the connect page. The site
+    can't check it: the sign-out hold stops the extension signing itself
+    back in, and was never a lock against the person at the browser (ADR
+    0029).
 
     login_auto.php tells us whose token it is. The site account is found or
     made the way a password login does (`site_account_for`), linked to that
@@ -198,8 +211,8 @@ def exchange_remember_token(
 
     Raises:
         ExtensionProblem: no install id (invalid_install_id), the person
-            signed this install out (signed_out: only the connect page signs
-            it back in), not a token (invalid_remember_token), the site-wide
+            signed this install out (signed_out: only the connect page or a
+            typed bonk.io password signs it back in), not a token (invalid_remember_token), the site-wide
             cap on sign-ins is spent (busy, with retry_after), bonk.io
             didn't accept it (remember_token_rejected), bonk.io is limiting
             Bonkverse (paused, with retry_after), bonk.io can't be reached
@@ -216,7 +229,7 @@ def exchange_remember_token(
     # the site-wide cap on login_auto.php calls.
     # A signed-out install is refused before bonk.io is asked (install ids
     # are random, so this only ever matches that install).
-    if ExtensionToken.objects.filter(install_id=install_id, signed_out=True).exists():
+    if not typed and ExtensionToken.objects.filter(install_id=install_id, signed_out=True).exists():
         raise _signed_out()
     # During bonk.io's pause nothing is sent, so nothing is spent either.
     if rate_limit_cooldowns.remaining(LOGIN_AUTO_SCRIPT) > 0:
@@ -249,7 +262,7 @@ def exchange_remember_token(
         remember=_may_keep_remember_token(user, result.bonk_id),
         proof=False,
     )
-    return _issue(user, ExtensionToken.BONK_REMEMBER, user_agent, install_id)
+    return _issue(user, ExtensionToken.BONK_REMEMBER, user_agent, install_id, typed=typed)
 
 
 def _may_keep_remember_token(user: BonkUser, bonk_id: int) -> bool:
