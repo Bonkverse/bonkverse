@@ -2,7 +2,8 @@
 
 **Status:** accepted, 2026-11-29 (owner). RFC-0007 phase 3, PR 1 (site).
 The extension side is PR 2; "Continue as" on the login page is PR 3. Off
-until the extension ships (`EXTENSION_API_ENABLED`).
+until the extension ships (`EXTENSION_API_ENABLED`; `staff` turns it on for
+staff accounts only, to try it on the live site first).
 
 **Context.** The Bonkverse extension runs on bonk.io and needs to know whose
 Bonkverse account it plays for (stats now, uploads in phase 5, Wear). A

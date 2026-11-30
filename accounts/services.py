@@ -63,6 +63,7 @@ from .used_here import rows as used_here_rows
 # The Bonkverse extension's sign-in (RFC-0007 phase 3, ADR 0029).
 from .extension import ExtensionProblem
 from .extension import authenticate as authenticate_extension
+from .extension import open_to as extension_open_to
 from .extension import exchange_remember_token
 from .extension import make_connect_code as make_extension_code
 from .extension import me as extension_me
@@ -122,6 +123,7 @@ __all__ = [
     "discord_whois_account",
     "ExtensionProblem",
     "authenticate_extension",
+    "extension_open_to",
     "exchange_remember_token",
     "make_extension_code",
     "extension_me",

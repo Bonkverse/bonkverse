@@ -39,6 +39,7 @@ REMEMBER = "r" * 64
 @pytest.fixture(autouse=True)
 def _on(settings):
     settings.EXTENSION_API_ENABLED = True
+    settings.EXTENSION_API_MODE = "everyone"
 
 
 def _auto_answer(**changes) -> dict:
@@ -632,3 +633,77 @@ def test_settings_cant_sign_out_someone_else_s_extension(client, keyed):
     client.post("/accounts/extension/remove/", {"token": ExtensionToken.objects.get().pk})
 
     assert Client().get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code == 200
+
+
+# ── Staff only (EXTENSION_API_ENABLED=staff) ─────────────────────────
+
+
+@pytest.fixture
+def staff_only(settings):
+    settings.EXTENSION_API_MODE = "staff"
+
+
+def test_staff_only_signs_in_a_staff_account(client, mocked_http, staff_only):
+    """A staff account linked to its bonk.io account (an unlinked one is
+    protected from bonk.io sign-ins either way)."""
+    staff = UserFactory(username="TestPlayer", is_staff=True)
+    connect_bonk(Client(), staff, player=BonkPlayerFactory(bonk_id=1234567, username="TestPlayer"))
+
+    assert _session(client, mocked_http).status_code == 201
+
+
+def test_staff_only_refuses_everyone_else_without_making_an_account(
+    client, mocked_http, staff_only
+):
+    response = _session(client, mocked_http)
+
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_found"
+    assert not BonkUser.objects.filter(username__iexact="TestPlayer").exists()
+    assert not ExtensionToken.objects.exists()
+
+
+def test_staff_only_hides_the_connect_page_and_card_from_everyone_else(client, staff_only):
+    player = UserFactory(username="Alice")
+    _signed_in(client, player)
+
+    assert client.get("/extension/connect/").status_code == 404
+    assert b"Bonkverse extension" not in client.get("/settings/profile/").content
+
+    player.is_staff = True
+    player.save(update_fields=["is_staff"])
+    assert client.get("/extension/connect/").status_code == 200
+    assert b"Bonkverse extension" in client.get("/settings/profile/").content
+
+
+def test_staff_only_connect_works_for_staff(client, staff_only):
+    _signed_in(client, UserFactory(username="Alice", is_staff=True))
+
+    assert _post(Client(), "connect/", {"code": _code_from_page(client)}).status_code == 201
+
+
+def test_a_key_stops_answering_when_its_account_isn_t_staff(client, keyed, settings):
+    key, _ = keyed
+    settings.EXTENSION_API_MODE = "staff"
+
+    response = client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {key}")
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("value", "mode"),
+    [("1", "everyone"), ("staff", "staff"), (" Staff ", "staff"), ("", ""), ("0", ""), ("yes", "")],
+)
+def test_the_setting_s_values(monkeypatch, value, mode):
+    import importlib
+
+    from bonk_skin_search import settings as site_settings
+
+    monkeypatch.setenv("EXTENSION_API_ENABLED", value)
+    reloaded = importlib.reload(site_settings)
+    try:
+        assert (reloaded.EXTENSION_API_MODE, reloaded.EXTENSION_API_ENABLED) == (mode, bool(mode))
+    finally:
+        monkeypatch.delenv("EXTENSION_API_ENABLED")
+        importlib.reload(site_settings)

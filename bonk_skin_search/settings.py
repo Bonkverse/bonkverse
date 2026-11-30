@@ -218,9 +218,13 @@ ONE_CLICK_SIGN_IN_DAYS = int(os.getenv("ONE_CLICK_SIGN_IN_DAYS", "30"))
 # API works either way.
 DISCORD_CONNECT_ENABLED = os.getenv("DISCORD_CONNECT_ENABLED", "") == "1"
 # The Bonkverse extension's sign-in (/api/ext/v1/, the connect page and the
-# Settings card; accounts/extension.py, ADR 0029). Off until the extension
-# that uses it ships.
-EXTENSION_API_ENABLED = os.getenv("EXTENSION_API_ENABLED", "") == "1"
+# Settings card; accounts/extension.py, ADR 0029). "1": on for everyone.
+# "staff": on only for staff accounts, to try it on the live site before it
+# ships (everyone else gets 404 and sees nothing). Anything else: off.
+EXTENSION_API_MODE = {"1": "everyone", "staff": "staff"}.get(
+    os.getenv("EXTENSION_API_ENABLED", "").strip().lower(), ""
+)
+EXTENSION_API_ENABLED = bool(EXTENSION_API_MODE)
 
 # Room-code sign-in (experimental, ADR 0026): the room service (roombot/)
 # hosts a bonk.io room where the person types a code shown on Bonkverse. Off
