@@ -89,6 +89,10 @@ REMEMBER_TOKEN_MIN = 16
 REMEMBER_TOKEN_MAX = 256
 # A session token with less than this left isn't worth a bonk.io call.
 SESSION_TOKEN_MARGIN_SECONDS = 60
+# BONK: session tokens last about a day (measured 2026-11-10). One that says
+# it lasts longer than this isn't bonk.io's: refused, so a made-up token sent
+# to token/ (which doesn't ask bonk.io) can't outlast every real one.
+SESSION_TOKEN_MAX_SECONDS = 3 * 24 * 3600
 # How often a key's "last used" is written: often enough for Settings.
 TOUCH_EVERY = timedelta(minutes=5)
 # A key nobody used for this long stops working (a lost or forgotten
@@ -283,14 +287,16 @@ def exchange_remember_token(
 
 def _readable_session_token(session_token) -> tuple[str, BonkUsername, int]:
     """The token, the name and the account id it says it's for, if it can be
-    one and has more than a minute left; else invalid_session_token."""
+    one: more than a minute left, and no more than bonk.io ever gives;
+    else invalid_session_token."""
     token = (session_token or "").strip() if isinstance(session_token, str) else ""
     identity = token_identity(token)
     exp = token_expiry(token)
+    now = time.time()
     if (
         identity is not None
         and exp is not None
-        and exp > time.time() + SESSION_TOKEN_MARGIN_SECONDS
+        and now + SESSION_TOKEN_MARGIN_SECONDS < exp <= now + SESSION_TOKEN_MAX_SECONDS
     ):
         try:
             return token, BonkUsername(identity[0]), identity[1]

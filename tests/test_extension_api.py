@@ -888,6 +888,7 @@ def test_a_session_token_bonk_refuses_gets_no_key(client, mocked_http):
         "not-a-jwt",
         make_bonk_token(exp=time.time() - 10, un="TestPlayer", uid=1234567),
         make_bonk_token(exp=time.time() + 30, un="TestPlayer", uid=1234567),
+        make_bonk_token(exp=time.time() + 30 * 86400, un="TestPlayer", uid=1234567),
         make_bonk_token(exp=time.time() + 86400, un="", uid=1234567),
         make_bonk_token(exp=time.time() + 86400, un="TestPlayer", uid="abc"),
     ],
@@ -934,6 +935,17 @@ def test_a_newer_session_token_is_kept_without_asking_bonk(client, keyed, mocked
     assert response.json()["data"]["kept"] == {"session_token": True, "remember_token": False}
     assert len(mocked_http.calls) == calls
     assert BonkAccountLink.objects.get(user=player).bonk_token() == newer
+
+
+def test_a_session_token_lasting_longer_than_bonk_gives_is_refused(client, keyed):
+    """token/ doesn't ask bonk.io: a made-up token mustn't outlast real ones."""
+    key, player = keyed
+    forever = make_bonk_token(exp=time.time() + 365 * 86400, un="TestPlayer", uid=1234567)
+
+    response = _post(client, "token/", {"session_token": forever}, key=key)
+
+    assert response.status_code == 400
+    assert BonkAccountLink.objects.get(user=player).bonk_token() != forever
 
 
 def test_another_account_s_session_token_is_refused(client, keyed):
