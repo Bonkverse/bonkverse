@@ -57,7 +57,9 @@ account as well as a password does (login_auto.php names its owner).
   mark that install (`signed_out`, by its `install_id`, for a year): the
   extension there can't sign back in with the remember-me token
   (`signed_out` 403, checked before bonk.io is asked) until the connect page
-  does. The install id comes from the extension, so this stops the
+  does, or the person types their bonk.io password with "Remember me" (the
+  extension sends `typed: true` for a token from login_legacy.php's answer;
+  bonk's automatic login and stored tokens never count). The install id comes from the extension, so this stops the
   extension signing in again by itself, not someone with the browser who
   resets it (see Consequences). The extension
   remembers the sign-out and stops calling `session/` (each call costs a
