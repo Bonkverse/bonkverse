@@ -424,6 +424,10 @@
     "name": "site_pages:staff"
   },
   {
+    "route": "staff/bonk-token-check/",
+    "name": "accounts:bonk_token_check"
+  },
+  {
     "route": "submit/",
     "name": "communities:submit_server"
   },
