@@ -54,7 +54,7 @@ from accounts.services import shown_alongside
 from skins.services import code_digest
 from .models import BonkPlayer, FlashFriend, FlashFriendship, Friendship
 
-from . import calculator, charts, search
+from . import calculator, charts, opt_out, search
 from .roles import role_for
 from .models import ProfileVisibility
 
@@ -80,6 +80,8 @@ TABS = [
 # path of a player's profile page.
 account_age = calculator.account_age
 profile_path = charts.profile_path
+# Whether a player asked not to have a profile (players/opt_out.py).
+is_opted_out = opt_out.is_opted_out
 
 
 def _cache_key(*parts):
@@ -158,7 +160,7 @@ def worn_skins(names):
         query |= Q(username__iexact=name)
     found = {}
     rows = (
-        BonkPlayer.objects.filter(query, worn_skin_code__isnull=False)
+        BonkPlayer.objects.filter(query, worn_skin_code__isnull=False, opted_out_at__isnull=True)
         .order_by("-worn_skin_seen_at")
         .values_list("username", "worn_skin_code", "worn_skin_seen_at")
     )
@@ -262,6 +264,14 @@ def profile_base(username, viewer, active=""):
     is_owner = bool(
         account and viewer.is_authenticated and same_name(viewer.username, account.username)
     )
+    # Opted out (players/opt_out.py): nothing but an "unavailable" page, for
+    # every tab and the calculator, unless it's the owner looking.
+    if not is_owner and (
+        (bonk_player is not None and bonk_player.opted_out_at is not None)
+        or opt_out.is_opted_out(lookup_name)
+        or opt_out.is_opted_out(username)
+    ):
+        return {"opted_out": True, "username": lookup_name}
     visibility = visibility_for(account) if account else None
     saved = (
         visibility.as_dict() if visibility else {f: True for f, _, _ in ProfileVisibility.SECTIONS}
@@ -462,7 +472,11 @@ def _hidden_friend_lists(viewer):
             "bonk_player_id", flat=True
         )
     )
-    return ids, {name.lower() for _, name in users}
+    # Opted-out players (players/opt_out.py) are left out of everyone's list.
+    ids |= opt_out.opted_out_ids()
+    names = {name.lower() for _, name in users}
+    names |= set(opt_out.opted_out_names())
+    return ids, names
 
 
 def friend_ids(player):
@@ -604,6 +618,7 @@ def friends(base, viewer):
             "s": skin_version(bp.worn_skin_code) if bp and bp.worn_skin_code else None,
         }
         for key, (name, bp) in sorted(theirs.items())[:FRIENDS_CAP]
+        if not (bp and bp.id in hidden_ids) and not opt_out.is_opted_out(name)
     ]
 
     you_are_friends = mine is not None and not is_self and mine.id in ids
@@ -768,7 +783,7 @@ def _exact_first(qs, name_field, text):
 
 def _players_base(f):
     """BonkPlayers with `linked`, an exact name first when there is one."""
-    qs = BonkPlayer.objects.annotate(
+    qs = BonkPlayer.objects.filter(opted_out_at__isnull=True).annotate(
         linked=Exists(BonkAccountLink.objects.filter(bonk_player=OuterRef("pk"), active=True))
     )
     if f.text:
@@ -802,6 +817,10 @@ def directory(get):
     """Context for players/directory.html (see _directory), with each card's
     skin avatar."""
     ctx = _directory(get)
+    # Opted-out players (players/opt_out.py) never get a card. The Bonk
+    # players query already leaves them out; replay and Flash cards are
+    # matched by name.
+    ctx["cards"] = [c for c in ctx["cards"] if not opt_out.is_opted_out(c["username"])]
     with_skin_avatars(ctx["cards"])
     return ctx
 
@@ -987,6 +1006,8 @@ def calculator_player(username, viewer):
     (the player hides their level) or "unavailable"."""
     username = (username or "")[:100]
     base = profile_base(username, viewer) if username else None
+    if base is not None and base.get("opted_out"):
+        return None, "not_found"
     if base is None or base["profile"] is None:
         error = (base or {}).get("replays_error") or PlayerError.NOT_FOUND
         return None, "unavailable" if error == PlayerError.UNAVAILABLE else "not_found"

@@ -57,7 +57,8 @@ players/
   calculator.py, charts.py, converters.py, dbid_lookup.py
   templates/players/                   # every profile tab, directory, settings, XP calculator, social stats
   static/players/js/, static/players/css/   # page scripts and page-only styles
-  management/commands/                 # sync_replays, populate_* (local seed data)
+  opt_out.py                           # players who asked not to have a profile
+  management/commands/                 # sync_replays, opt_out_player, populate_* (local seed data)
 ```
 
 Player profiles (every tab, settings, not found) are on Bonkverse/ui components (`site-page`): their own styles are `players/static/players/css/profile.css` (tokens only), `controls.css` (`bv-seg`) and `charts.css` (the Level chart). `profile.js` keeps the tab row's current tab in view and fades the edge that scrolls; `profile_settings.js` saves each switch as it's flipped (the view answers `Accept: application/json` with `{"ok": true}`). The Players page is on components too (`directory.css`, plus `profile.css` for avatars and small text): cards are one link with a worn-skin avatar, a level pill, a labelled Member pill and two stats, and the DBID small under the name (also on the profile header). The XP calculator is on components too (`xp_calculator.css`, `controls.css`, `charts.css`, `profile.css`). It never opens empty: it loads `?player=`, else the signed-in viewer's own linked account (`views._calculator_player`), and until a player loads (or if loading fails) the plan shows an example, a new account going for level 100, with a note saying so. The old `player_profile.css` is gone: every player page is on components.
@@ -79,6 +80,12 @@ All in `players/models.py`:
 | `ProfileVisibility`, `SyncCursor` | `players_*` | Profile section switches; where the replay sync got to. |
 
 The first five moved from `skins/` in step 5.4b without moving data (migrations `players.0005` and `skins.0032`, both state-only): they keep their `skins_*` tables and index names, and `accounts.BonkAccountLink.bonk_player` points here. Renaming a table or index is a separate, real migration.
+
+## Opting out
+
+A bonk.io player who asks not to have a profile is opted out (`players/opt_out.py`): `BonkPlayer.opted_out_at` is set and their friendship edges, friend-count history and worn skin are deleted. From then on every profile tab and the XP calculator show "This profile is unavailable" (`unavailable.html`, 404, `noindex`) to everyone but the owner (when they have a Bonkverse account); they're left out of player search, other players' friend lists and Friends cards, and skin avatars; friend syncs and skin sightings skip them; and the public API reports them as `private` with nothing else. Replays are untouched: the name still shows in replays and in other players' People lists, which come from the replay archive.
+
+Staff opt players out from the admin (Bonk players → select → "Opt out") or with `python manage.py opt_out_player "Name" [--dbid N] [--undo] [--list]`. A name only seen in replays gets a DBID-less `BonkPlayer` row to hold the flag. Check that the person asking owns the account before doing it. The flag is keyed to the row, so it follows a DBID'd player through name changes; name lookups use the current name, so a replay profile under an old name isn't covered.
 
 ## Worn skins
 

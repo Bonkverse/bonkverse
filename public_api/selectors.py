@@ -33,6 +33,7 @@ from integrations.replays import LOOKUP_MAX, PlayerError, lookup_players_configu
 from players.models import ProfileVisibility
 from players.selectors import (
     account_age,
+    is_opted_out,
     profile_path,
     replay_profile,
     skin_avatar_url,
@@ -201,6 +202,25 @@ def player_entries(names, build_url) -> list[dict]:
         account = accounts.get(name)
         bonk_player = bonk_players.get(name)
         worn = skins.get(name)
+        if is_opted_out(requested) or (
+            bonk_player is not None and bonk_player.opted_out_at is not None
+        ):
+            # Asked not to have a profile (players/opt_out.py): private,
+            # with nothing else about them.
+            entries.append(
+                {
+                    "requested": requested,
+                    "username": requested,
+                    "status": PRIVATE,
+                    "level": None,
+                    "games": None,
+                    "account": None,
+                    "bonkverse_account": False,
+                    "profile_url": None,
+                    "skin": None,
+                }
+            )
+            continue
         entry = {
             "requested": requested,
             "username": requested,
@@ -243,7 +263,7 @@ def level_history(username):
     """(data, error) for one player's level history. Error is NOT_FOUND,
     PRIVATE or UNAVAILABLE."""
     accounts = accounts_named([username])
-    if fold(username) in hidden_level_names(accounts):
+    if fold(username) in hidden_level_names(accounts) or is_opted_out(username):
         return None, PRIVATE
 
     profile, error = replay_profile(username)

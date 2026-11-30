@@ -107,6 +107,12 @@ class BonkPlayer(models.Model):
     worn_skin_source = models.CharField(
         max_length=16, blank=True, default="", choices=WornSkinSource.choices
     )
+    # Set when the player asked not to have a profile on Bonkverse
+    # (players/opt_out.py): their profile shows as unavailable, and they're
+    # left out of search, other players' friend lists, skin avatars and the
+    # public API. Replays are untouched. Kept on the row (keyed by bonk_id)
+    # so it survives a name change and the next sync can't undo it.
+    opted_out_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
