@@ -58,6 +58,8 @@ from integrations.bonk_api import (
     rate_limit_cooldowns,
 )
 
+from .bonk_tokens import wear_token_opted_out
+
 # The attempt lines keep the logger name they had before this module moved to
 # accounts/ (RFC-0001 5.5), so Railway searches like @logger:skins.login still
 # find old and new lines alike.
@@ -279,9 +281,7 @@ def _in_flight(account_key: str):
             _cache("delete", key)
 
 
-def attempt_login(
-    request, username: str, password: str, *, via: str, remember: bool = False
-) -> LoginAttempt:
+def attempt_login(request, username: str, password: str, *, via: str) -> LoginAttempt:
     """Try a bonk.io login unless one of the guards turns it away.
 
     Args:
@@ -289,8 +289,9 @@ def attempt_login(
         username: As the player typed it; sent to bonk.io unchanged.
         password: Sent to bonk.io only; never logged or stored.
         via: Which form it came from, for the log line ("page" or "wear").
-        remember: Ask bonk.io for a remember-me token too ("Keep me
-            connected for Wear"; stored by bonk_tokens.store_login).
+
+    bonk.io is asked for a remember-me token too (the Wear token, kept by
+    bonk_tokens.store_login), unless the account chose "Forget Wear token".
 
     Returns:
         A LoginAttempt. When a guard turns it away, bonk.io isn't called.
@@ -348,6 +349,7 @@ def attempt_login(
             logger.info("bonk login busy | %s | retry_after=%s", tags, retry_after)
             return LoginAttempt(result=None, error=BUSY, retry_after=retry_after)
 
+        remember = not wear_token_opted_out(username)
         result = get_client().login(username, password, remember=remember)
 
     # Outcome only: a success holds the player's token, username, id and avatar.

@@ -1,6 +1,8 @@
 # ADR 0029: The extension signs in with bonk.io's remember-me token or a code from the site
 
-**Status:** accepted, 2026-11-29 (owner). RFC-0007 phase 3, PR 1 (site).
+**Status:** accepted, 2026-11-29 (owner); amended 2026-11-30 (the rework
+below: any bonk.io login, alts follow the main, the connect page without a
+button, no "Keep me connected" box). RFC-0007 phase 3, PR 1 (site).
 The extension side is PR 2; "Continue as" on the login page is PR 3. Off
 until the extension ships (`EXTENSION_API_ENABLED`; `staff` turns it on for
 staff accounts only, to try it on the live site first).
@@ -49,10 +51,9 @@ account as well as a password does (login_auto.php names its owner).
   room code: that stays with a sign-in on the site, where the browser can
   be recognized as the group's own. So it can't pull a person's own
   room-code alt out of their group.
-- **Wear consent.** The remember-me token is kept for Wear on a new link
-  or one that already keeps one; where the player has a link without one
-  (they didn't keep Wear connected, or turned it off) the extension doesn't
-  turn it back on.
+- **Wear consent.** *(Superseded 2026-11-30: see the amendment.)* The
+  remember-me token is kept for Wear unless the account chose "Forget Wear
+  token" in Settings.
 - **Signing out holds.** The extension's sign-out and Settings' "Sign out"
   mark that install (`signed_out`, by its `install_id`, for a year): the
   extension there can't sign back in with the remember-me token
@@ -94,3 +95,84 @@ account as well as a password does (login_auto.php names its owner).
   through the extension they installed, and is kept encrypted (ADR 0016).
 - "Continue as {name}" on the login page (PR 3) will use these keys to sign
   in on the site with one click; that sign-in decides about groups.
+
+## Amendment, 2026-11-30: recognize accounts Bonkverse already knows; Wear tokens
+
+**Context.** The owner found linking across the site, BonxBot and the
+extension technically right but confusing and repetitive. One rule now: a
+player proves a bonk.io account once, anywhere, and every Bonkverse surface
+recognizes it; the extension asks only when it can't tell who's playing. A
+measurement on 2026-11-30 (`/staff/bonk-token-check/`, `accounts/token_check.py`)
+showed bonk.io accepts a player's *session* token from Bonkverse's server,
+even though the token carries the player's own IP (`uip`). So every bonk.io
+login proves who's playing, not only "Remember me" logins.
+
+**Decision (owner, 2026-11-29/30).**
+
+- **Any bonk.io login.** The extension sends the login's session token
+  (`login_legacy.php`'s `token`, or the one `login_auto.php` answers) to
+  `session/` as `session_token` when bonk.io gave no remember-me token. The
+  site reads `un`/`uid` from it (`core.bonk.tokens.token_identity`), checks
+  it with one `friends.php` call (not a login; the same site-wide cap and
+  bonk.io pause), and then trusts that name and id. Everything else is as
+  for a remember-me token: found or made by `site_account_for`, recognized
+  (`proof=False`), staff-only mode, the sign-out hold and `typed`.
+- **The freshest token wins** (`bonk_tokens.store_login`). Whichever token
+  comes last replaces the stored one; a login that brings only a session
+  token keeps a stored remember-me token. With a key the extension sends
+  newer tokens to `POST token/` (no new key). A session token there is
+  kept **without asking bonk.io** (owner) if its `uid` is one of the key's
+  account's linked bonk.io accounts and it lasts longer than the stored
+  one; a bad one is refused at the next Wear, which then refreshes or asks
+  for the password. A remember-me token the account doesn't keep yet is
+  checked once with `login_auto.php` and must be for that account
+  (`wrong_account` 409 otherwise).
+- **No "Keep me connected for Wear" box.** Password logins (the login page
+  and the Wear popup) always ask bonk.io for a remember-me token. The only
+  way to keep none is **"Forget Wear token"** in Settings
+  (`remember_status = opted_out`, distinct from `none`, "never had one"),
+  which stops remember-me tokens from every source until **"Keep Wear token
+  again"**; session tokens are still kept for their day. Bonkverse deletes
+  its own copy only: a token is **never signed out on bonk.io** when it's
+  forgotten or replaced (owner), because one the extension forwarded is
+  what logs that browser in on bonk.io. Links that kept no token before
+  (an unticked box, a Disconnect) start fresh: the next token is kept.
+- **Wear status shows on Wear.** The account switcher's "Not connected"
+  badge is gone. A Wear that needs the password answers `401 auth: "bonk"`
+  with `account`, and the popup says "To wear on {account}, sign in with its
+  password once". One set of words: "Wear works" / "needs your password
+  once"; `me/` answers `wear: "works" | "needs_password"`
+  (`connected_for_wear` stays for extension versions before 1.2).
+- **Alts follow a linked main.** `POST alt/ {account}` with the group
+  main's key makes a key (`source = from_main`) on the same install for
+  another account in its group. Never the reverse (`not_main`): an alt's
+  key, perhaps from an account someone shared, reaches nothing else. An alt
+  unlinked on that install stays unlinked. The alt's key doesn't end with
+  the main's.
+- **The connect page links without its button** when the account, or its
+  group's main, is signed in on that browser by its own proof
+  (`proven_here`): it makes the code on load. A room-code alt whose main
+  signed in with a password counts; a room code alone still doesn't.
+- **Background check.** Before opening that page, the extension asks
+  `POST /extension/connect/code/ {account}` with the browser's
+  bonkverse.io cookie (`credentials: "include"`) and the header
+  `X-Bonkverse-Extension: 1`, and redeems the code at `connect/` with no
+  tab. The view is `csrf_exempt` because of that header: a web page can't
+  send a custom header to another site without a CORS preflight, which
+  Bonkverse answers only for its own sites (and the Lax sign-in cookie isn't
+  sent on another site's POST anyway). Whether each browser attaches the
+  cookie to an extension's background request is still to be checked live;
+  without it the extension opens the page as before.
+
+**Consequences.**
+
+- Anyone who plays with the extension is recognized after their next
+  bonk.io login, with or without "Remember me", and Wear works on that
+  account for at least a day; with "Remember me", until bonk.io revokes it.
+- A room-code alt becomes Wear-ready the first time the player logs in to
+  it on bonk.io with the extension.
+- Each keyless sign-in costs one bonk.io call (`friends.php` or
+  `login_auto.php`) under the same cap; newer session tokens from a keyed
+  extension cost none.
+- The extension forwards bonk.io sign-in tokens to Bonkverse; the privacy
+  page and the store listing say so.

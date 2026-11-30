@@ -47,7 +47,9 @@ class TestWearAuthContract:
         response = logged_in_client.post(_wear_url(skin.id))
 
         assert response.status_code == 401
-        assert response.json() == {"ok": False, "auth": "bonk"}
+        assert response.json()["auth"] == "bonk"
+        # Wear names the account it needs the password for (the popup's title).
+        assert response.json()["account"] == response.wsgi_request.user.username
 
     def test_expired_bonk_token_gets_bonk_401(self, logged_in_client, skin):
         session = logged_in_client.session
@@ -171,7 +173,9 @@ class TestWearSkin:
         # The one refusal a fresh bonk.io login fixes, so the only one that
         # opens the login modal (no remember-me token to refresh with).
         assert response.status_code == 401
-        assert response.json() == {"ok": False, "auth": "bonk"}
+        assert response.json()["auth"] == "bonk"
+        # Wear names the account it needs the password for (the popup's title).
+        assert response.json()["account"] == response.wsgi_request.user.username
         assert len(mocked_http.calls) == 1
 
     def test_bonk_network_error_does_not_ask_for_bonk_login(
@@ -316,11 +320,11 @@ class TestBonkLoginForWear:
         assert "bonk_token" not in logged_in_client.session
         assert logged_in_client.session["bonk_active_slot"] == 2
         # One request shape for every bonk.io login (integrations/bonk_api.py);
-        # the popup's "Keep me connected" box wasn't sent, so no remember-me.
+        # the popup always asks for a Wear token (RFC-0007 phase 3: no box).
         assert _sent_form(call.calls[0]) == {
             "username": "TestPlayer",
             "password": "hunter2",
-            "remember": "false",
+            "remember": "true",
         }
 
 

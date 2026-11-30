@@ -79,13 +79,11 @@ def login_view(request):
     if not form.is_valid():
         return _render_login(request, form, adding=adding)
 
-    remember = form.cleaned_data["remember"]
     attempt = attempt_login(
         request,
         form.cleaned_data["username"],
         form.cleaned_data["password"],
         via="page",
-        remember=remember,
     )
     if not attempt.ok:
         retry_after = attempt.retry_after
@@ -98,7 +96,7 @@ def login_view(request):
         return _render_login(request, form, retry_after=retry_after, adding=adding)
 
     try:
-        user = sign_in(request, attempt.result, remember=remember, add=adding)
+        user = sign_in(request, attempt.result, add=adding)
     except ProtectedSiteAccount as refused:
         messages.error(request, str(refused))
         return _render_login(request, form, adding=adding)
@@ -618,21 +616,25 @@ def _own_origins(request) -> set[str]:
 
 
 @login_required
-@never_cache  # the POST answer carries a live one-time code
+@never_cache  # the answer carries a live one-time code
 @limit("write", method="POST")
 def extension_connect(request):
-    """Connect the Bonkverse extension on this browser. GET: the page.
-    POST: a one-time code, handed to the extension by the page's script
-    (never shown to type anywhere). 404 while the extension sign-in is off
-    (or on for staff only and this isn't a staff account)."""
+    """Connect the Bonkverse extension on this browser. When the account (or
+    its group's main) is signed in here by its own proof, the page makes a
+    one-time code straight away and its script hands it to the extension
+    (never shown to type anywhere): no button (owner, 2026-11-30). Otherwise
+    it says how to sign in first. POST does the same as GET, for pages opened
+    before this change. 404 while the extension sign-in is off (or on for
+    staff only and this isn't a staff account)."""
     # The extension asks for the account playing on bonk.io (`?account=`),
     # which may be another one in this browser's account menu.
     wanted = (request.GET.get("account") or request.POST.get("account") or "").strip()[:40]
     target = extension.connect_target(request, wanted)
     if not extension.open_to(target or request.user):
         raise Http404
+    can_connect = target is not None and extension.proven_here(request, target)
     code = None
-    if request.method == "POST" and target is not None:
+    if can_connect:
         try:
             code = extension.make_connect_code(request, target)
         except groups.NotAllowed as refusal:
@@ -645,12 +647,57 @@ def extension_connect(request):
             "code": code,
             "target": target,
             "wanted": wanted,
-            "can_connect": target is not None and extension.signed_in_by_own_proof(request, target),
+            "can_connect": can_connect,
             "minutes": extension.CODE_MINUTES,
             "add_url": f"{reverse('accounts:login')}?"
             + urlencode({"add": 1, "username": wanted, "next": here}),
         },
     )
+
+
+# The header the extension's background check sends. A web page can't send
+# a custom header to another site without a CORS preflight, which Bonkverse
+# answers only for its own sites, so a request carrying it with the sign-in
+# cookie comes from the extension (or bonkverse.io itself), never another site.
+EXTENSION_HEADER = "X-Bonkverse-Extension"
+
+
+@csrf_exempt  # the cookie is used only with EXTENSION_HEADER (above)
+@never_cache  # the answer carries a live one-time code
+@limit("write")
+def extension_connect_code(request):
+    """POST {account}: the extension's background check (owner, 2026-11-30).
+    Before opening the connect page, the extension asks here with this
+    browser's bonkverse.io sign-in cookie, if the browser sends it. When the
+    account (or its main) is signed in here by its own proof the answer is a
+    one-time code, which the extension trades at /api/ext/v1/connect/: no
+    tab. Otherwise not_signed_in, and the extension opens the page.
+
+    Answers: 200 {ok, code, account}; 403 extension_only (no header);
+    401 not_signed_in; 404 not_found (the sign-in is off for this account);
+    405."""
+    if request.method != "POST":
+        return JsonResponse({"ok": False, "error": "method_not_allowed"}, status=405)
+    if request.headers.get(EXTENSION_HEADER) != "1":
+        return JsonResponse({"ok": False, "error": "extension_only"}, status=403)
+    if not request.user.is_authenticated:
+        return JsonResponse({"ok": False, "error": "not_signed_in"}, status=401)
+    try:
+        body = json.loads(request.body or b"{}")
+    except (ValueError, UnicodeDecodeError):
+        body = {}
+    wanted = body.get("account") if isinstance(body, dict) else None
+    wanted = wanted.strip()[:40] if isinstance(wanted, str) else ""
+    target = extension.connect_target(request, wanted)
+    if not extension.open_to(target or request.user):
+        return JsonResponse({"ok": False, "error": "not_found"}, status=404)
+    if target is None or not extension.proven_here(request, target):
+        return JsonResponse({"ok": False, "error": "not_signed_in"}, status=401)
+    try:
+        code = extension.make_connect_code(request, target)
+    except groups.NotAllowed:
+        return JsonResponse({"ok": False, "error": "not_signed_in"}, status=401)
+    return JsonResponse({"ok": True, "code": code.code, "account": target.username})
 
 
 @login_required

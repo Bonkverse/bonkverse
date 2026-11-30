@@ -78,6 +78,7 @@ def test_a_remember_me_token_gets_a_key_for_its_account(client, mocked_http):
     assert data["key"].startswith("bvx_")
     assert data["account"] == "TestPlayer"
     assert data["group"] == ["TestPlayer"]
+    assert data["wear"] == "works"
     assert data["connected_for_wear"] is True
     sent = {k: v[0] for k, v in parse_qs(mocked_http.calls[0].request.body).items()}
     assert sent["rememberToken"] == REMEMBER
@@ -112,9 +113,9 @@ def test_the_extension_never_moves_an_account_out_of_its_group(client, mocked_ht
     assert player.account_group_id == main.account_group_id
 
 
-def test_a_player_who_kept_no_remember_me_token_isnt_switched_back_on(client, mocked_http):
-    """Wear consent: a link that keeps no remember-me token (never ticked, or
-    turned off) stays that way; the day's session token still works."""
+def test_a_link_that_never_kept_a_wear_token_keeps_this_one(client, mocked_http):
+    """Fresh start (owner, 2026-11-30): a link without a remember-me token
+    (an old unticked box included) keeps the one the extension brings."""
     player = UserFactory(username="TestPlayer")
     bonk_player = BonkPlayerFactory(bonk_id=1234567, username="TestPlayer")
     connect_bonk(Client(), player, player=bonk_player, token="old")
@@ -122,8 +123,8 @@ def test_a_player_who_kept_no_remember_me_token_isnt_switched_back_on(client, mo
     _session(client, mocked_http)
 
     link = BonkAccountLink.objects.get(user=player)
-    assert link.remember_status == BonkAccountLink.REMEMBER_NONE
-    assert link.remember_token() is None
+    assert link.remember_status == BonkAccountLink.REMEMBER_ACTIVE
+    assert link.remember_token() == REMEMBER
     assert link.bonk_token() not in (None, "old")
 
 
@@ -162,23 +163,22 @@ def test_an_extension_sign_in_keeps_a_discord_link_imported_from_bonxbot(client,
     assert DiscordLink.objects.filter(account=player, source=DiscordLink.IMPORT).exists()
 
 
-def test_wear_turned_off_in_settings_stays_off(client, mocked_http):
-    """Disconnect in Settings leaves the link keeping no remember-me token."""
+def test_forget_wear_token_in_settings_stays_forgotten(client, mocked_http):
+    """ "Forget Wear token" keeps no remember-me token from the extension
+    either; the day's session token still works."""
     from accounts import bonk_tokens
 
     player = UserFactory(username="TestPlayer")
     bonk_player = BonkPlayerFactory(bonk_id=1234567, username="TestPlayer")
     link = connect_bonk(Client(), player, player=bonk_player, remember_token="k" * 40)
-    mocked_http.post(
-        "https://bonk2.io/scripts/login_clearauto.php",
-        json=load_bonk_fixture("login_clearauto_success"),
-    )
-    bonk_tokens.disconnect(link)
+    bonk_tokens.forget_wear_token(link)
 
     _session(client, mocked_http)
 
     link.refresh_from_db()
-    assert link.remember_status == BonkAccountLink.REMEMBER_NONE
+    assert link.remember_status == BonkAccountLink.REMEMBER_OPTED_OUT
+    assert link.remember_token_encrypted is None
+    assert link.bonk_token() is not None
 
 
 def test_another_device_with_the_same_browser_keeps_its_key(client, mocked_http):
@@ -824,3 +824,352 @@ def test_staff_only_still_refuses_an_account_with_no_staff_in_its_group(client, 
     _in_one_group_signed_in(client, main, alt)
 
     assert client.get("/extension/connect/?account=TheirAlt").status_code == 404
+
+
+# ── Any bonk.io login: the session token (phase 3 rework, 2026-11-30) ───
+
+FRIENDS_URL = "https://bonk2.io/scripts/friends.php"
+
+
+def _session_token(**fields) -> str:
+    return make_bonk_token(
+        exp=time.time() + 86400, **{"un": "TestPlayer", "uid": 1234567, "uip": "x", **fields}
+    )
+
+
+def _by_session_token(client, mocked_http, token=None, *, friends="friends_success", **body):
+    mocked_http.post(FRIENDS_URL, json=load_bonk_fixture(friends))
+    return _post(client, "session/", {"session_token": token or _session_token(), **body})
+
+
+def test_a_session_token_from_any_login_gets_a_key(client, mocked_http):
+    token = _session_token()
+    response = _by_session_token(client, mocked_http, token)
+
+    assert response.status_code == 201
+    data = response.json()["data"]
+    assert data["account"] == "TestPlayer"
+    assert data["wear"] == "works"
+    # Checked with one friends.php call (not a login).
+    assert len(mocked_http.calls) == 1
+    assert mocked_http.calls[0].request.url == FRIENDS_URL
+    assert parse_qs(mocked_http.calls[0].request.body)["token"] == [token]
+    link = BonkAccountLink.objects.get(user__username="TestPlayer")
+    assert link.bonk_player.bonk_id == 1234567
+    assert link.bonk_token() == token
+    assert link.remember_token() is None
+    assert link.password_proven_at is None
+    assert ExtensionToken.objects.get().source == ExtensionToken.BONK_REMEMBER
+
+
+def test_a_session_token_keeps_a_stored_wear_token(client, mocked_http):
+    player = UserFactory(username="TestPlayer")
+    bonk_player = BonkPlayerFactory(bonk_id=1234567, username="TestPlayer")
+    connect_bonk(Client(), player, player=bonk_player, remember_token="k" * 40)
+
+    _by_session_token(client, mocked_http)
+
+    link = BonkAccountLink.objects.get(user=player)
+    assert link.remember_token() == "k" * 40
+
+
+def test_a_session_token_bonk_refuses_gets_no_key(client, mocked_http):
+    response = _by_session_token(client, mocked_http, friends="friends_token_expired")
+
+    assert response.status_code == 401
+    assert response.json()["error"] == "session_token_rejected"
+    assert not ExtensionToken.objects.exists()
+    assert not BonkUser.objects.filter(username="TestPlayer").exists()
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "not-a-jwt",
+        make_bonk_token(exp=time.time() - 10, un="TestPlayer", uid=1234567),
+        make_bonk_token(exp=time.time() + 30, un="TestPlayer", uid=1234567),
+        make_bonk_token(exp=time.time() + 86400, un="", uid=1234567),
+        make_bonk_token(exp=time.time() + 86400, un="TestPlayer", uid="abc"),
+    ],
+)
+def test_an_unreadable_or_spent_session_token_never_reaches_bonk(client, mocked_http, token):
+    response = _post(client, "session/", {"session_token": token})
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_session_token"
+    assert len(mocked_http.calls) == 0
+
+
+def test_a_session_token_respects_a_sign_out_unless_typed(client, keyed, mocked_http):
+    key, _player = keyed
+    _post(client, "signout/", key=key)
+
+    refused = _by_session_token(client, mocked_http)
+    typed = _by_session_token(client, mocked_http, typed=True)
+
+    assert refused.json()["error"] == "signed_out"
+    assert typed.status_code == 201
+
+
+def test_staff_only_refuses_a_session_token_without_making_an_account(
+    client, mocked_http, staff_only
+):
+    response = _by_session_token(client, mocked_http)
+
+    assert response.status_code == 404
+    assert not BonkUser.objects.filter(username="TestPlayer").exists()
+
+
+# ── With a key: newer tokens (token/) ───────────────────────────────────
+
+
+def test_a_newer_session_token_is_kept_without_asking_bonk(client, keyed, mocked_http):
+    key, player = keyed
+    calls = len(mocked_http.calls)
+    newer = make_bonk_token(exp=time.time() + 2 * 86400, un="TestPlayer", uid=1234567)
+
+    response = _post(client, "token/", {"session_token": newer}, key=key)
+
+    assert response.status_code == 200
+    assert response.json()["data"]["kept"] == {"session_token": True, "remember_token": False}
+    assert len(mocked_http.calls) == calls
+    assert BonkAccountLink.objects.get(user=player).bonk_token() == newer
+
+
+def test_another_account_s_session_token_is_refused(client, keyed):
+    key, player = keyed
+    other = make_bonk_token(exp=time.time() + 2 * 86400, un="Someone", uid=999)
+
+    response = _post(client, "token/", {"session_token": other}, key=key)
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "wrong_account"
+
+
+def test_a_remember_me_token_already_kept_isn_t_checked_again(client, keyed, mocked_http):
+    key, _player = keyed
+    calls = len(mocked_http.calls)
+
+    response = _post(client, "token/", {"remember_token": REMEMBER}, key=key)
+
+    assert response.json()["data"]["kept"]["remember_token"] is False
+    assert len(mocked_http.calls) == calls
+
+
+def test_a_new_remember_me_token_is_checked_once_and_kept(client, keyed, mocked_http):
+    key, player = keyed
+    mocked_http.post(LOGIN_AUTO_URL, json=_auto_answer())
+
+    response = _post(client, "token/", {"remember_token": "n" * 64}, key=key)
+
+    assert response.json()["data"]["kept"]["remember_token"] is True
+    assert BonkAccountLink.objects.get(user=player).remember_token() == "n" * 64
+
+
+def test_another_account_s_remember_me_token_is_refused(client, keyed, mocked_http):
+    key, player = keyed
+    mocked_http.post(LOGIN_AUTO_URL, json=_auto_answer(id=999, username="Someone"))
+
+    response = _post(client, "token/", {"remember_token": "n" * 64}, key=key)
+
+    assert response.status_code == 409
+    assert BonkAccountLink.objects.get(user=player).remember_token() == REMEMBER
+
+
+def test_token_needs_a_key(client):
+    assert _post(client, "token/", {"session_token": _session_token()}).status_code == 401
+
+
+# ── Alts follow a linked main (alt/) ───────────────────────────────────
+
+
+def _main_with_alt(client, mocked_http):
+    """A key for TestPlayer, the main of a group with AltBox."""
+    key, main = _session(client, mocked_http).json()["data"]["key"], None
+    main = BonkUser.objects.get(username="TestPlayer")
+    alt = UserFactory(username="AltBox")
+    groups.join(main, alt)
+    return key, main, alt
+
+
+def test_the_main_s_key_gets_a_key_for_its_alt(client, mocked_http):
+    key, _main, alt = _main_with_alt(client, mocked_http)
+
+    response = _post(client, "alt/", {"account": "altbox"}, key=key)
+
+    assert response.status_code == 201
+    data = response.json()["data"]
+    assert data["account"] == "AltBox"
+    issued = ExtensionToken.objects.get(user=alt)
+    assert issued.source == ExtensionToken.FROM_MAIN
+    assert issued.install_id == INSTALL
+    # The alt's key doesn't reveal the person's other accounts.
+    assert data["group"] == ["AltBox"]
+
+
+def test_an_alt_s_key_never_gets_the_main_s(client, mocked_http):
+    key, _main, _alt = _main_with_alt(client, mocked_http)
+    alt_key = _post(client, "alt/", {"account": "AltBox"}, key=key).json()["data"]["key"]
+
+    response = _post(client, "alt/", {"account": "TestPlayer"}, key=alt_key)
+
+    assert response.status_code == 403
+    assert response.json()["error"] == "not_main"
+
+
+def test_an_ungrouped_key_gets_nothing(client, keyed):
+    key, _player = keyed
+    UserFactory(username="AltBox")
+
+    response = _post(client, "alt/", {"account": "AltBox"}, key=key)
+
+    assert response.json()["error"] == "not_main"
+
+
+def test_an_account_outside_the_group_is_refused(client, mocked_http):
+    key, _main, _alt = _main_with_alt(client, mocked_http)
+    UserFactory(username="Stranger")
+
+    response = _post(client, "alt/", {"account": "Stranger"}, key=key)
+
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_in_group"
+
+
+def test_an_alt_unlinked_here_stays_unlinked(client, mocked_http):
+    key, _main, _alt = _main_with_alt(client, mocked_http)
+    alt_key = _post(client, "alt/", {"account": "AltBox"}, key=key).json()["data"]["key"]
+    _post(client, "signout/", key=alt_key)
+
+    response = _post(client, "alt/", {"account": "AltBox"}, key=key)
+
+    assert response.json()["error"] == "signed_out"
+
+
+def test_the_alt_s_key_outlives_the_main_s(client, mocked_http):
+    key, _main, _alt = _main_with_alt(client, mocked_http)
+    alt_key = _post(client, "alt/", {"account": "AltBox"}, key=key).json()["data"]["key"]
+
+    _post(client, "signout/", key=key)
+
+    assert client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {alt_key}").status_code == 200
+
+
+def test_wear_says_needs_password_for_an_account_without_a_token(client, mocked_http):
+    key, _main, _alt = _main_with_alt(client, mocked_http)
+    alt_key = _post(client, "alt/", {"account": "AltBox"}, key=key).json()["data"]["key"]
+
+    me = client.get("/api/ext/v1/me/", HTTP_AUTHORIZATION=f"Bearer {alt_key}").json()["data"]
+
+    assert me["wear"] == "needs_password"
+    assert me["connected_for_wear"] is False
+
+
+# ── The connect page links by itself; the background check ────────────
+
+
+def test_the_connect_page_links_without_a_button(client):
+    alice = UserFactory(username="Alice")
+    _signed_in(client, alice)
+
+    response = client.get("/extension/connect/")
+
+    assert response.context["code"] is not None
+    assert b"Connect Alice</button>" not in response.content
+    assert _post(Client(), "connect/", {"code": response.context["code"].code}).status_code == 201
+
+
+def test_a_code_only_alt_links_when_its_main_signed_in_here(client):
+    """ "The account or its main" (owner, 2026-11-30)."""
+    main = UserFactory(username="AliceMain")
+    alt = UserFactory(username="AliceAlt")
+    groups.join(main, alt)
+    _in_one_group_signed_in(client, main, alt)
+    session = client.session
+    session[groups.CODE_ONLY_KEY] = [alt.pk]
+    session.save()
+
+    response = client.get("/extension/connect/?account=AliceAlt")
+
+    assert response.context["code"] is not None
+    assert ExtensionConnectCode.objects.get().account == alt
+
+
+def test_a_code_only_account_without_its_main_still_can_t(client):
+    main = UserFactory(username="AliceMain")
+    alt = UserFactory(username="AliceAlt")
+    groups.join(main, alt)
+    _signed_in(client, alt, code_only=True)
+
+    response = client.get("/extension/connect/?account=AliceAlt")
+
+    assert response.context["code"] is None
+    assert not ExtensionConnectCode.objects.exists()
+
+
+CODE_URL = "/extension/connect/code/"
+EXT_HEADER = {"HTTP_X_BONKVERSE_EXTENSION": "1"}
+
+
+def _ask_for_code(client, account="Alice", **headers):
+    return client.post(
+        CODE_URL, json.dumps({"account": account}), content_type="application/json", **headers
+    )
+
+
+def test_the_background_check_gets_a_code_that_links(client):
+    _signed_in(client, UserFactory(username="Alice"))
+
+    response = _ask_for_code(client, **EXT_HEADER)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["account"] == "Alice"
+    assert _post(Client(), "connect/", {"code": body["code"]}).status_code == 201
+    assert "no-cache" in response["Cache-Control"] or "no-store" in response["Cache-Control"]
+
+
+def test_the_background_check_needs_the_extension_s_header(client):
+    """Without it any site could ask with the visitor's cookie (CSRF)."""
+    _signed_in(client, UserFactory(username="Alice"))
+
+    response = _ask_for_code(client)
+
+    assert response.status_code == 403
+    assert response.json()["error"] == "extension_only"
+    assert not ExtensionConnectCode.objects.exists()
+
+
+def test_the_background_check_without_a_sign_in(client):
+    response = _ask_for_code(client, **EXT_HEADER)
+
+    assert response.status_code == 401
+    assert response.json()["error"] == "not_signed_in"
+
+
+def test_the_background_check_for_an_account_not_signed_in_here(client):
+    _signed_in(client, UserFactory(username="Alice"))
+    UserFactory(username="Bob")
+
+    response = _ask_for_code(client, "Bob", **EXT_HEADER)
+
+    assert response.status_code == 401
+    assert not ExtensionConnectCode.objects.exists()
+
+
+def test_the_background_check_refuses_a_room_code_sign_in(client):
+    _signed_in(client, UserFactory(username="Alice"), code_only=True)
+
+    response = _ask_for_code(client, **EXT_HEADER)
+
+    assert response.status_code == 401
+    assert not ExtensionConnectCode.objects.exists()
+
+
+def test_the_background_check_is_post_only_and_off_when_the_sign_in_is(client, settings):
+    _signed_in(client, UserFactory(username="Alice"))
+    assert client.get(CODE_URL, **EXT_HEADER).status_code == 405
+
+    settings.EXTENSION_API_ENABLED = False
+
+    assert _ask_for_code(client, **EXT_HEADER).status_code == 404

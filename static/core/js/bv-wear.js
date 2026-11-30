@@ -59,7 +59,11 @@
     msg.className = "modal-feedback" + (kind ? " " + kind : "");
   }
 
-  function openLogin(onSuccess) {
+  // The popup says whose password Wear needs (RFC-0007 phase 3: Wear's
+  // status shows on Wear itself, in one set of words).
+  var DEFAULT_TITLE = "Sign in with your bonk.io password once";
+
+  function openLogin(onSuccess, account) {
     modal = modal || el("bonk-login-modal");
     if (!modal) {
       // A page with a Wear button but no modal partial: say so plainly.
@@ -68,9 +72,17 @@
     }
     pendingSuccess = onSuccess;
     setMsg("", "");
+    var title = el("bonk-login-title");
+    if (title) {
+      title.textContent = account
+        ? "To wear on " + account + ", sign in with its password once"
+        : DEFAULT_TITLE;
+    }
+    var name = el("bonk-username");
+    if (name && account && !name.value) name.value = account;
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
-    var first = el("bonk-username");
+    var first = el(account ? "bonk-password" : "bonk-username");
     if (first) first.focus();
     return true;
   }
@@ -211,7 +223,7 @@
       if (opts.isRetry) { report(STILL_REFUSED, "error"); return; }
       var opened = openLogin(function () {
         wear(url, { onStatus: opts.onStatus, data: opts.data, isRetry: true });
-      });
+      }, typeof res.json.account === "string" ? res.json.account : null);
       if (!opened) report(FAILED, "error");
       return;
     }

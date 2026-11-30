@@ -4,7 +4,7 @@ For when BONK_TOKEN_KEYS may have leaked (docs/operations/runbook.md, "bonk.io
 token keys"): a remember-me token works like the player's password until
 bonk.io revokes it. Dry run by default; `--run` calls login_clearauto.php
 for each one (at most PER_SECOND a second), then deletes it from the link
-even if bonk.io couldn't be reached. Players then see "Reconnect" the next
+even if bonk.io couldn't be reached. Players then see "needs your password once" the next
 time they wear a skin.
 
 During bonk.io's login pause nothing may be sent (a request seems to restart

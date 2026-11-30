@@ -46,9 +46,7 @@ from .models import BonkAccountLink
 logger = logging.getLogger(__name__)
 
 
-def sign_in(
-    request, result: BonkLoginResult, *, remember: bool = False, add: bool = False
-) -> BonkUser:
+def sign_in(request, result: BonkLoginResult, *, add: bool = False) -> BonkUser:
     """Sign the visitor in after bonk.io accepted their login.
 
     With `add` ("Add account", RFC-0003 phase 5), the account joins the group
@@ -59,7 +57,8 @@ def sign_in(
     Steps, in order: note which bonk.io account this browser acts as (name,
     id, active slot), log in the site account (created on first login), link
     it to the BonkPlayer with its tokens (through the token broker,
-    bonk_tokens.py; the remember-me token only when `remember`), store Flash
+    bonk_tokens.py: the remember-me token too, unless the player chose
+    "Forget Wear token"), store Flash
     friends, and queue the regular friend sync. Only the session and the
     site login are required: a failure in the later steps is logged and the
     player is still signed in.
@@ -100,7 +99,7 @@ def sign_in(
     link = None
     if result.bonk_id is not None:
         try:
-            link = link_bonk_player(user, result, remember=remember)
+            link = link_bonk_player(user, result)
         except Exception:
             logger.exception("Could not persist account link")
 
@@ -460,7 +459,7 @@ def site_account_for(username: BonkUsername, bonk_id: int | None = None) -> Bonk
 
 
 def link_bonk_player(
-    user: BonkUser, result: BonkLoginResult, *, remember: bool = False, proof: bool = True
+    user: BonkUser, result: BonkLoginResult, *, proof: bool = True
 ) -> BonkAccountLink:
     """Create or refresh the BonkPlayer and its link to the site account.
 
@@ -469,7 +468,7 @@ def link_bonk_player(
     when the reply has them, and the link stores its tokens through the
     token broker (bonk_tokens.store_login).
 
-    With `proof=False` (the extension's remember-me sign-in, ADR 0029) the
+    With `proof=False` (the extension's bonk.io token sign-in, ADR 0029) the
     link isn't marked as a password sign-in and an imported Discord link
     stays: the extension recognizes the account but never changes who holds
     it; that stays with a sign-in on the site.
@@ -505,7 +504,7 @@ def link_bonk_player(
         link, _ = BonkAccountLink.objects.update_or_create(
             user=user, bonk_player=player, defaults={}, create_defaults=fields
         )
-    bonk_tokens.store_login(link, result, remember=remember)
+    bonk_tokens.store_login(link, result)
     record_worn_skin(result.bonk_id, result.skin_code, WornSkinSource.LOGIN)
     forget_user_skin(user)
     if proof:
@@ -513,9 +512,7 @@ def link_bonk_player(
     return link
 
 
-def connect_from_wear(
-    user: BonkUser, result: BonkLoginResult, *, remember: bool
-) -> BonkAccountLink | None:
+def connect_from_wear(user: BonkUser, result: BonkLoginResult) -> BonkAccountLink | None:
     """After the Wear popup's bonk.io login: link that account to the user
     (or refresh the existing link) with its new tokens, and record the skin
     it wears. Wear reads tokens from the link (bonk_tokens.usable_token).
@@ -523,7 +520,7 @@ def connect_from_wear(
     """
     if result.bonk_id is None:
         return None
-    return link_bonk_player(user, result, remember=remember)
+    return link_bonk_player(user, result)
 
 
 def queue_friend_sync(request, link_id: int, result: BonkLoginResult | None = None) -> bool:

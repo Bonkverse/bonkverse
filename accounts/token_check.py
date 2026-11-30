@@ -22,29 +22,10 @@ or shown back; only the claims a staff member needs to read the result
 
 from __future__ import annotations
 
-import base64
-import binascii
-import json
 import time
 
+from core.bonk.tokens import token_claims
 from integrations.bonk_api import get_client
-
-# A JWT is three base64url parts; anything much longer isn't a bonk.io token.
-MAX_TOKEN_LENGTH = 2000
-
-
-def _claims(token: str) -> dict | None:
-    """The JWT's payload, unverified (only bonk.io can check its signature;
-    the friends.php call below is what proves it)."""
-    parts = token.split(".")
-    if len(parts) != 3:
-        return None
-    payload = parts[1] + "=" * (-len(parts[1]) % 4)
-    try:
-        data = json.loads(base64.urlsafe_b64decode(payload))
-    except (binascii.Error, ValueError, UnicodeDecodeError):
-        return None
-    return data if isinstance(data, dict) else None
 
 
 def check_session_token(token: str) -> dict:
@@ -55,7 +36,7 @@ def check_session_token(token: str) -> dict:
     "hours_left": float | None, "looks_like_token": bool}. Never the token.
     """
     token = (token or "").strip()
-    claims = _claims(token) if 0 < len(token) <= MAX_TOKEN_LENGTH else None
+    claims = token_claims(token)
     result = {
         "accepted": False,
         "error": None,

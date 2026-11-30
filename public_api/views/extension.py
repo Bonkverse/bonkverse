@@ -5,14 +5,21 @@ Owns: what each endpoint takes and answers; the key check
 Does not own: making or checking keys (accounts/extension.py) or Wear
 (skins/wearing.py).
 
-    POST session/            {remember_token, install_id, typed?}  → {key, account, group}   (no key needed)
-    POST connect/            {code, install_id?}            → {key, account, group}   (no key needed)
+    POST session/   {remember_token | session_token, install_id, typed?}  → {key, …me}   (no key needed)
+    POST connect/   {code, install_id}                                   → {key, …me}   (no key needed)
 
 `install_id` is a random id the extension keeps for its install (8-64 of
 A-Z a-z 0-9 - _): the same install signing in again replaces its own key.
-    GET  me/                                   → {account, main, group, connected_for_wear}
-    POST wear/               {skin_id, slot?}  → {account, slot, skin_id}
-    POST signout/                              → {}
+`session/` takes the remember-me token when bonk.io gave one (checked with
+login_auto.php), else the login's session token (checked with friends.php).
+    GET  me/                                        → {account, main, group, wear, connected_for_wear, source}
+    POST token/   {session_token?, remember_token?} → {kept: {session_token, remember_token}, …me}
+    POST alt/     {account}                         → {key, …me}   (the group main's key only)
+    POST wear/    {skin_id, slot?}                  → {account, slot, skin_id}
+    POST signout/                                   → {}
+
+`wear` is "works" or "needs_password"; `connected_for_wear` is the same as a
+boolean, for extension versions before 1.2.
 
 The extension's background script calls these with the extension's host
 permission, so no cookies or CSRF tokens are involved (csrf_exempt). Only
@@ -22,11 +29,15 @@ elsewhere can't read the answers, and every answer worth having needs a key.
 Errors: not_found 404 (the extension sign-in is off), unauthorized 401 (no
 or bad key), method_not_allowed 405, rate_limited 429; session and
 connect: invalid_install_id 400; session: invalid_remember_token 400,
-remember_token_rejected 401, protected_account 403, signed_out 403 (the
-person signed this install out: only the connect page signs it back in;
-the extension remembers it and stops calling), busy 503 (+ retry_after: the
-site-wide cap on sign-ins is spent), paused 503
-(+ retry_after), unavailable 502, rejected 502; connect: invalid_code 400,
+invalid_session_token 400, remember_token_rejected 401,
+session_token_rejected 401, protected_account 403, signed_out 403 (the
+person signed this install out: only a typed bonk.io password or the connect
+page signs it back in; the extension remembers it and stops calling), busy
+503 (+ retry_after: the site-wide cap on sign-ins is spent), paused 503
+(+ retry_after), unavailable 502, rejected 502; token: invalid_session_token
+400, invalid_remember_token 400, wrong_account 409, and session's bonk.io
+answers for a new remember-me token; alt: not_main 403, not_in_group 404,
+signed_out 403, invalid_install_id 400; connect: invalid_code 400,
 code_expired 410; wear: invalid_skin 400, invalid_slot 400, skin_not_found
 404, not_connected 409, wear_in_progress 429, rate_limited 429/503
 (+ retry_after), avatar_too_big 422, unavailable 502, rejected 502.
@@ -47,8 +58,11 @@ from accounts.services import (
     authenticate_extension,
     extension_open_to,
     exchange_remember_token,
+    exchange_session_token,
+    extension_key_for_alt,
     redeem_extension_code,
     revoke_extension,
+    store_extension_tokens,
 )
 from core.bonk import AvatarSlot
 from core.ratelimits import hit, limit
@@ -115,24 +129,32 @@ def _signed_in(issued) -> object:
     return ok(data, status=201)
 
 
+def _site_budget(request):
+    """One counter for the whole site's bonk.io token checks, spent just
+    before bonk.io is asked."""
+    return lambda: hit(request, "extension_signin_all", group="extension_session", key="everyone")
+
+
 @extension_endpoint("POST", keyed=False, tier="extension_signin")
 def session(request):
-    """The extension saw bonk.io's remember-me token: a key for that account."""
+    """The extension saw a bonk.io login: a key for that account, from the
+    remember-me token when there is one, else the session token."""
     body = _json_body(request)
-    token = body.get("remember_token")
-    if not isinstance(token, str):
-        return fail("invalid_remember_token", 400)
+    remember_token = body.get("remember_token")
+    session_token = body.get("session_token")
+    common = {
+        "user_agent": request.headers.get("User-Agent", ""),
+        "install_id": body.get("install_id", ""),
+        "typed": body.get("typed") is True,
+        "spend_budget": _site_budget(request),
+    }
     try:
-        issued = exchange_remember_token(
-            token,
-            user_agent=request.headers.get("User-Agent", ""),
-            install_id=body.get("install_id", ""),
-            typed=body.get("typed") is True,
-            # One counter for the whole site, spent just before bonk.io.
-            spend_budget=lambda: hit(
-                request, "extension_signin_all", group="extension_session", key="everyone"
-            ),
-        )
+        if isinstance(remember_token, str):
+            issued = exchange_remember_token(remember_token, **common)
+        elif isinstance(session_token, str):
+            issued = exchange_session_token(session_token, **common)
+        else:
+            return fail("invalid_remember_token", 400)
     except ExtensionProblem as problem:
         return _problem(problem)
     return _signed_in(issued)
@@ -159,6 +181,47 @@ def connect(request):
 @extension_endpoint("GET")
 def me(request, token):
     return ok(extension_me(token))
+
+
+@extension_endpoint("POST")
+def tokens(request, token):
+    """bonk.io gave the extension newer tokens for its key's account: keep
+    them for Wear (the freshest wins). No new key. The extension's own tier:
+    this follows bonk.io page loads, and only a remember-me token not seen
+    before reaches bonk.io (under the site-wide cap)."""
+    body = _json_body(request)
+    session_token = body.get("session_token")
+    remember_token = body.get("remember_token")
+    if session_token is not None and not isinstance(session_token, str):
+        return fail("invalid_session_token", 400)
+    if remember_token is not None and not isinstance(remember_token, str):
+        return fail("invalid_remember_token", 400)
+    try:
+        kept = store_extension_tokens(
+            token,
+            session_token=session_token,
+            remember_token=remember_token,
+            spend_budget=_site_budget(request),
+        )
+    except ExtensionProblem as problem:
+        return _problem(problem)
+    return ok({"kept": kept, **extension_me(token)})
+
+
+@extension_endpoint("POST", tier="extension_signin")
+def alt(request, token):
+    """The group main's key asks for a key for another of the person's
+    accounts, the one now playing on bonk.io."""
+    name = _json_body(request).get("account")
+    if not isinstance(name, str) or not name or len(name) > 40:
+        return fail("not_in_group", 404)
+    try:
+        issued = extension_key_for_alt(
+            token, name, user_agent=request.headers.get("User-Agent", "")
+        )
+    except ExtensionProblem as problem:
+        return _problem(problem)
+    return _signed_in(issued)
 
 
 @extension_endpoint("POST")

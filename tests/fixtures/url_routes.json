@@ -124,6 +124,10 @@
     "name": "communities:api_submit_server"
   },
   {
+    "route": "api/ext/v1/alt/",
+    "name": "extension_api:alt"
+  },
+  {
     "route": "api/ext/v1/connect/",
     "name": "extension_api:connect"
   },
@@ -138,6 +142,10 @@
   {
     "route": "api/ext/v1/signout/",
     "name": "extension_api:signout"
+  },
+  {
+    "route": "api/ext/v1/token/",
+    "name": "extension_api:token"
   },
   {
     "route": "api/ext/v1/version/",
@@ -246,6 +254,10 @@
   {
     "route": "extension/connect/",
     "name": "accounts:extension_connect"
+  },
+  {
+    "route": "extension/connect/code/",
+    "name": "accounts:extension_connect_code"
   },
   {
     "route": "leaderboards/favorited/",
@@ -380,8 +392,12 @@
     "name": "communities:list"
   },
   {
-    "route": "settings/bonk/disconnect/",
-    "name": "players:disconnect_bonk"
+    "route": "settings/bonk/forget-wear-token/",
+    "name": "players:forget_wear_token"
+  },
+  {
+    "route": "settings/bonk/keep-wear-token/",
+    "name": "players:keep_wear_token"
   },
   {
     "route": "settings/profile/",

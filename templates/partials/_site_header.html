@@ -89,7 +89,6 @@ menus open with static/ui/ui.js.
                       <button class="bv-menu__item" type="submit">
                         {% include "partials/_account_avatar.html" %}
                         <span class="bv-menu__text">{{ account.username }}</span>
-                        {% if not account.connected %}<span class="bv-menu__badge" title="Wear will ask for this account's bonk.io password">Not connected</span>{% endif %}
                       </button>
                     </form>
                   {% else %}

@@ -63,7 +63,7 @@ Save button is only for browsers without scripts.
             <strong>{{ account.username }}</strong>
             {% if account.active %}<span class="bv-hint">· in use</span>{% endif %}
             {% if account.main and group_accounts|length > 1 %}<span class="bv-hint">· main</span>{% endif %}
-            {% if not account.signed_in %}<span class="bv-hint">· not signed in here</span>{% elif not account.connected %}<span class="bv-hint">· not connected for Wear</span>{% endif %}
+            {% if not account.signed_in %}<span class="bv-hint">· not signed in here</span>{% endif %}
           </span>
           {% if group_accounts|length > 1 %}
             <span class="pv-actions">
@@ -183,7 +183,7 @@ Save button is only for browsers without scripts.
         {% endfor %}
       </ul>
     {% else %}
-      <p class="pv-fine">Not signed in anywhere. It connects by itself when you're signed in on bonk.io with "remember me", or <a href="{% url 'accounts:extension_connect' %}">connect it here</a>.</p>
+      <p class="pv-fine">Not signed in anywhere. It links by itself when you log in on bonk.io with the extension, or <a href="{% url 'accounts:extension_connect' %}">connect it here</a>.</p>
     {% endif %}
     {% endif %}
     {% if used_here %}
@@ -215,30 +215,44 @@ Save button is only for browsers without scripts.
     </div>
   </section>
 
-  {# This browser's bonk.io connection, from the account link through the token broker (players/views.py _bonk_connection). Times are written in UTC and shown in the viewer's own time zone by profile_settings.js. #}
-  <section class="bv-card pv-settings" aria-labelledby="bonk-connection-title">
-    <h2 class="pv-card__title" id="bonk-connection-title">bonk.io connection</h2>
+  {# This browser's Wear token, from the account link through the token broker (players/views.py _bonk_connection; RFC-0007 phase 3: "Wear works" / "needs your password once"). Times are written in UTC and shown in the viewer's own time zone by profile_settings.js. #}
+  <section class="bv-card pv-settings" id="wear-token" aria-labelledby="wear-token-title">
+    <h2 class="pv-card__title" id="wear-token-title">Wear</h2>
     {% if bonk_connection.state == "remembered" %}
-      <p>Connected as <strong>{{ bonk_connection.username }}</strong>. Stays connected: Bonkverse refreshes it when you wear a skin, without your password.</p>
+      <p>Wear works on <strong>{{ bonk_connection.username }}</strong>. Bonkverse keeps a bonk.io sign-in token (never your password) and refreshes it when you wear a skin.</p>
     {% elif bonk_connection.state == "connected" %}
       <p>
-        Connected as <strong>{{ bonk_connection.username }}</strong>
+        Wear works on <strong>{{ bonk_connection.username }}</strong>
         until <time datetime="{{ bonk_connection.until|date:'c' }}" data-local-time>{{ bonk_connection.until|date:"M j, H:i" }} UTC</time>.
-        Wearing skins works until then.
+        After that it needs your password once.
       </p>
+    {% elif bonk_connection.username %}
+      <p>Wear on <strong>{{ bonk_connection.username }}</strong> needs your password once.</p>
     {% else %}
-      <p>Not connected. Bonkverse asks for your bonk.io password the next time you wear a skin.</p>
+      <p>Wear needs your bonk.io password once.</p>
+    {% endif %}
+    {% if bonk_connection.opted_out %}
+      <p class="pv-fine">Wear token forgotten: Bonkverse keeps no lasting bonk.io sign-in token for this account, so Wear needs your password again whenever a day's sign-in runs out.</p>
     {% endif %}
     <div class="pv-actions">
-      <a class="bv-btn{% if bonk_connection.state == 'disconnected' %} bv-btn--primary{% endif %}" href="{% url 'accounts:login' %}?next={{ request.path|urlencode }}">{% if bonk_connection.state == "disconnected" %}Connect bonk.io{% else %}Reconnect{% endif %}</a>
-      {% if bonk_connection.state != "disconnected" %}
-        <form method="post" action="{% url 'players:disconnect_bonk' %}">
-          {% csrf_token %}
-          <button type="submit" class="bv-btn">Disconnect</button>
-        </form>
+      {% if bonk_connection.state == "disconnected" %}
+        <a class="bv-btn bv-btn--primary" href="{% url 'accounts:login' %}?next={{ request.path|urlencode }}">Sign in with your password</a>
+      {% endif %}
+      {% if bonk_connection.username %}
+        {% if bonk_connection.opted_out %}
+          <form method="post" action="{% url 'players:keep_wear_token' %}">
+            {% csrf_token %}
+            <button type="submit" class="bv-btn">Keep Wear token again</button>
+          </form>
+        {% else %}
+          <form method="post" action="{% url 'players:forget_wear_token' %}">
+            {% csrf_token %}
+            <button type="submit" class="bv-btn">Forget Wear token</button>
+          </form>
+        {% endif %}
       {% endif %}
     </div>
-    <p class="pv-fine">"Keep me connected for Wear" (on the login form) keeps a bonk.io sign-in token, never your password. Disconnect removes it here and on bonk.io. Your Bonkverse sign-in lasts 90 days from your last visit either way.</p>
+    <p class="pv-fine">The Wear token is a bonk.io sign-in token, never your password. Bonkverse keeps one from your password sign-in{% if extension %}, or from bonk.io itself when you play with the Bonkverse extension{% endif %}. Forget Wear token deletes Bonkverse's copy and keeps none from then on. Your Bonkverse sign-in lasts 90 days from your last visit either way.</p>
   </section>
 
   <form method="post" class="bv-card pv-settings" data-profile-settings>

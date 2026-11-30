@@ -199,29 +199,45 @@ class TestNinetyDaySignIn:
         assert "sessionid" not in response.cookies
 
 
-class TestSettingsShowsTheConnection:
-    def test_connected_says_until_when(self, logged_in_client, user):
+class TestSettingsShowsTheWearToken:
+    """One set of words (RFC-0007 phase 3): "Wear works" / "needs your
+    password once"; never "connected for Wear"."""
+
+    def test_a_day_s_token_says_until_when(self, logged_in_client, user):
         connect_bonk(logged_in_client, user, token=make_bonk_token(exp=time.time() + 6 * 3600))
 
         page = logged_in_client.get(SETTINGS_URL).content.decode()
 
-        assert "bonk.io connection" in page
-        assert "Connected as <strong>" in page
+        assert "Wear works on <strong>" in page
         assert "data-local-time" in page
-        assert "Reconnect" in page and "Disconnect" in page
+        assert "Forget Wear token" in page
+        assert "connected for Wear" not in page
 
-    def test_remembered_says_it_stays_connected(self, logged_in_client, user):
+    def test_a_kept_token_says_wear_works(self, logged_in_client, user):
         connect_bonk(logged_in_client, user, remember_token="r" * 77)
 
         page = logged_in_client.get(SETTINGS_URL).content.decode()
 
-        assert "Stays connected" in page
-        assert "Disconnect" in page
+        assert "Wear works on <strong>" in page
+        assert "refreshes it when you wear a skin" in page
+        assert "Forget Wear token" in page
 
-    def test_not_connected_says_so(self, logged_in_client):
+    def test_no_link_says_wear_needs_the_password_once(self, logged_in_client):
         page = logged_in_client.get(SETTINGS_URL).content.decode()
 
-        assert "Not connected." in page
-        assert "Connect bonk.io" in page
+        assert "Wear needs your bonk.io password once." in page
+        assert "Sign in with your password" in page
         assert "next=/settings/profile/" in page
-        assert "settings/bonk/disconnect/" not in page
+        assert "forget-wear-token" not in page
+
+    def test_after_forgetting_it_says_so_and_offers_it_back(self, logged_in_client, user):
+        from accounts import bonk_tokens
+
+        link = connect_bonk(logged_in_client, user, remember_token="r" * 77)
+        bonk_tokens.forget_wear_token(link)
+
+        page = logged_in_client.get(SETTINGS_URL).content.decode()
+
+        assert "Wear token forgotten" in page
+        assert "Keep Wear token again" in page
+        assert "Forget Wear token</button>" not in page

@@ -1,24 +1,36 @@
 """The Bonkverse extension's sign-in (RFC-0007 phase 3, ADR 0029).
 
-Owns: making the extension's key (`ExtensionToken`) from bonk.io's
-remember-me token (`exchange_remember_token`) or from a code the connect
-page hands over (`make_connect_code`, `redeem_connect_code`), finding the
-account behind a key (`authenticate`), what the extension may know about it
-(`me`), and taking keys away (`revoke`, `revoke_from_settings`), plus what
-Settings lists (`settings_card`).
+Owns: making the extension's key (`ExtensionToken`) from a bonk.io token
+(`exchange_remember_token`, `exchange_session_token`), from a code the
+connect page hands over (`make_connect_code`, `redeem_connect_code`) or
+from the group main's key (`key_for_alt`); taking newer bonk.io tokens from
+a keyed extension (`store_tokens`); finding the account behind a key
+(`authenticate`), what the extension may know about it (`me`), and taking
+keys away (`revoke`, `revoke_from_settings`), plus what Settings lists
+(`settings_card`).
 Does not own: the HTTP side (public_api/views/extension.py), bonk.io calls
 (integrations/bonk_api.py), stored bonk.io tokens (bonk_tokens.py) or Wear
 (skins/wearing.py).
 
-Owner decisions (2026-11-28/29):
-- Automatic when the player is signed in on bonk.io with "remember me": the
-  extension sends bonk.io's remember-me token, the site checks it with
-  login_auto.php (doesn't count toward bonk.io's login limit) and keeps it
-  for Wear, like "Keep me connected for Wear".
+Owner decisions (2026-11-28/30):
+- Automatic from any bonk.io login on that browser. With "Remember me" the
+  extension sends bonk.io's remember-me token and the site checks it with
+  login_auto.php; without it, the login's session token, which the site
+  checks with one friends.php call (measured 2026-11-30: bonk.io accepts a
+  player's session token from Bonkverse's server) and then trusts its
+  `un`/`uid`. Neither counts toward bonk.io's login limit. The tokens are
+  kept for Wear (the freshest wins; bonk_tokens.py).
+- With a key, newer tokens go to `store_tokens` without a new key: a session
+  token whose `uid` matches is kept without asking bonk.io; a remember-me
+  token not seen before is checked once with login_auto.php.
+- Alts follow a linked main: the group main's key on an install gets keys
+  for the group's other accounts on that install (never the reverse).
 - Otherwise the player connects on the site: signed in there by the
-  account's own proof (a room code alone doesn't count), the connect page
-  makes a one-time code (10 minutes, once, stored as an HMAC: the Discord
-  link's rules, ADR 0028) and hands it to the extension.
+  account's own proof, or its group main's (a room code alone doesn't
+  count), the connect page makes a one-time code (10 minutes, once, stored
+  as an HMAC: the Discord link's rules, ADR 0028) and hands it to the
+  extension, by itself; the extension also asks for one in the background
+  (`/extension/connect/code/`) before opening the page.
 - The extension only recognizes the account. It never moves accounts
   between groups or takes one back from another group: that stays with a
   sign-in on the site, which can tell whose browser it is.
@@ -37,17 +49,26 @@ import hmac
 import logging
 import math
 import secrets
+import time
 from dataclasses import dataclass
 from collections.abc import Callable
 from datetime import timedelta
 
 from django.conf import settings
 
-from core.bonk.usernames import same_name
+from core.bonk.tokens import token_expiry, token_identity
+from core.bonk.usernames import BonkUsername, InvalidUsername, same_name
 from django.db import models, transaction
 from django.utils import timezone
 
-from integrations.bonk_api import LOGIN_AUTO_SCRIPT, BonkError, get_client, rate_limit_cooldowns
+from integrations.bonk_api import (
+    FRIENDS_SCRIPT,
+    LOGIN_AUTO_SCRIPT,
+    BonkError,
+    BonkLoginResult,
+    get_client,
+    rate_limit_cooldowns,
+)
 
 from . import bonk_tokens, groups
 from .devices import label_for
@@ -66,6 +87,8 @@ CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L
 # outside that isn't one, and isn't worth a bonk.io call.
 REMEMBER_TOKEN_MIN = 16
 REMEMBER_TOKEN_MAX = 256
+# A session token with less than this left isn't worth a bonk.io call.
+SESSION_TOKEN_MARGIN_SECONDS = 60
 # How often a key's "last used" is written: often enough for Settings.
 TOUCH_EVERY = timedelta(minutes=5)
 # A key nobody used for this long stops working (a lost or forgotten
@@ -252,45 +275,217 @@ def exchange_remember_token(
     except ProtectedSiteAccount as refusal:
         raise ExtensionProblem("protected_account", 403, str(refusal)) from refusal
     # BONK: login_auto.php never sends a new remember-me token; keep the one
-    # the extension gave us, so Wear can refresh with it later. Unless the
-    # player already has a link here without one: they didn't keep Wear
-    # connected (or turned it off), and the extension doesn't change that
-    # choice. The fresh session token still works for a day.
+    # the extension gave us, so Wear can refresh with it later (unless the
+    # player chose "Forget Wear token": bonk_tokens.store_login).
+    link_bonk_player(user, dataclasses.replace(result, remember_token=token), proof=False)
+    return _issue(user, ExtensionToken.BONK_REMEMBER, user_agent, install_id, typed=typed)
+
+
+def _readable_session_token(session_token) -> tuple[str, BonkUsername, int]:
+    """The token, the name and the account id it says it's for, if it can be
+    one and has more than a minute left; else invalid_session_token."""
+    token = (session_token or "").strip() if isinstance(session_token, str) else ""
+    identity = token_identity(token)
+    exp = token_expiry(token)
+    if (
+        identity is not None
+        and exp is not None
+        and exp > time.time() + SESSION_TOKEN_MARGIN_SECONDS
+    ):
+        try:
+            return token, BonkUsername(identity[0]), identity[1]
+        except InvalidUsername:
+            pass
+    raise ExtensionProblem("invalid_session_token", 400, "That isn't a bonk.io session token.")
+
+
+def exchange_session_token(
+    session_token: str,
+    *,
+    user_agent: str = "",
+    install_id: str = "",
+    typed: bool = False,
+    spend_budget: Callable[[], int | None] = lambda: None,
+) -> Issued:
+    """A key for the bonk.io account a session token belongs to: the token
+    from any bonk.io login, with or without "Remember me".
+
+    The token says whose it is (`un`, `uid`), but only bonk.io can tell it's
+    real: one friends.php call (not a login; no login budget) that bonk.io
+    accepts proves it, and then its name and id are trusted. The account is
+    found or made, recognized (`link_bonk_player(proof=False)`) and keeps the
+    token for Wear for its day. `typed`, the sign-out hold, the site-wide cap
+    and staff-only mode work as in `exchange_remember_token`.
+
+    Raises:
+        ExtensionProblem: invalid_install_id, signed_out,
+            invalid_session_token (unreadable, or about to expire), busy,
+            session_token_rejected (bonk.io refused it), paused, unavailable,
+            rejected, protected_account.
+    """
+    install_id = _require_install_id(install_id)
+    token, username, bonk_id = _readable_session_token(session_token)
+    if not typed and ExtensionToken.objects.filter(install_id=install_id, signed_out=True).exists():
+        raise _signed_out()
+    if rate_limit_cooldowns.remaining(FRIENDS_SCRIPT) > 0:
+        raise _login_problem(BonkError.RATE_LIMITED, script=FRIENDS_SCRIPT)
+    wait = spend_budget()
+    if wait:
+        raise ExtensionProblem(
+            "busy", 503, "Lots of people are signing in. Try again soon.", retry_after=wait
+        )
+    answer = get_client().get_friends(token)
+    if not answer.ok:
+        raise _login_problem(answer.error, script=FRIENDS_SCRIPT)
+    if staff_only() and not _staff_named(username.value):
+        raise _not_open()
+    try:
+        user = site_account_for(username, bonk_id)
+    except ProtectedSiteAccount as refusal:
+        raise ExtensionProblem("protected_account", 403, str(refusal)) from refusal
     link_bonk_player(
-        user,
-        dataclasses.replace(result, remember_token=token),
-        remember=_may_keep_remember_token(user, result.bonk_id),
-        proof=False,
+        user, BonkLoginResult(ok=True, token=token, username=username, bonk_id=bonk_id), proof=False
     )
     return _issue(user, ExtensionToken.BONK_REMEMBER, user_agent, install_id, typed=typed)
 
 
-def _may_keep_remember_token(user: BonkUser, bonk_id: int) -> bool:
-    """Keep it for a new link, one that already keeps one, or one whose
-    earlier token bonk.io refused (REVOKED is only ever bonk.io's answer);
-    not where the player chose none (never ticked "Keep me connected", or
-    Disconnect in Settings, both leave NONE)."""
-    status = (
-        BonkAccountLink.objects.filter(user=user, bonk_player__bonk_id=bonk_id)
-        .values_list("remember_status", flat=True)
-        .first()
-    )
-    return status != BonkAccountLink.REMEMBER_NONE
-
-
-def _login_problem(error) -> ExtensionProblem:
+def _login_problem(error, *, script: str = LOGIN_AUTO_SCRIPT) -> ExtensionProblem:
     if error == BonkError.NOT_FOUND:
         return ExtensionProblem(
             "remember_token_rejected",
             401,
             "bonk.io doesn't know that token. Sign in on bonk.io again.",
         )
+    if error == BonkError.TOKEN_REJECTED:
+        return ExtensionProblem(
+            "session_token_rejected",
+            401,
+            "bonk.io didn't accept that token. Sign in on bonk.io again.",
+        )
     if error == BonkError.RATE_LIMITED:
-        wait = math.ceil(rate_limit_cooldowns.remaining(LOGIN_AUTO_SCRIPT)) or 60
+        wait = math.ceil(rate_limit_cooldowns.remaining(script)) or 60
         return ExtensionProblem("paused", 503, "bonk.io is busy. Try again soon.", retry_after=wait)
     if error == BonkError.UNAVAILABLE:
         return ExtensionProblem("unavailable", 502, "bonk.io can't be reached right now.")
     return ExtensionProblem("rejected", 502, "bonk.io didn't accept that token.")
+
+
+# ── With a key: newer bonk.io tokens, and the alts' keys ─────────────
+
+
+def store_tokens(
+    key: ExtensionToken,
+    *,
+    session_token: str | None = None,
+    remember_token: str | None = None,
+    spend_budget: Callable[[], int | None] = lambda: None,
+) -> dict:
+    """bonk.io gave the extension newer tokens for its key's account: keep
+    them for Wear (the freshest wins; bonk_tokens.py). No new key.
+
+    A session token isn't checked with bonk.io (owner, 2026-11-30): its
+    `uid` must be one of the key's account's linked bonk.io accounts, and it
+    must last longer than the stored one; a bad one is refused at the next
+    Wear. A remember-me token the account doesn't keep yet is checked once
+    with login_auto.php (it can't be read like a session token), and must be
+    for that account. Returns what was kept.
+
+    Raises:
+        ExtensionProblem: invalid_session_token, invalid_remember_token,
+            wrong_account (409: another bonk.io account's token), and for a
+            remember-me token the bonk.io answers `exchange_remember_token`
+            gives (remember_token_rejected, busy, paused, unavailable,
+            rejected).
+    """
+    links = BonkAccountLink.objects.select_related("bonk_player").filter(user=key.user)
+    kept = {"session_token": False, "remember_token": False}
+    if session_token is not None:
+        token, _name, bonk_id = _readable_session_token(session_token)
+        link = links.filter(bonk_player__bonk_id=bonk_id).first()
+        if link is None:
+            raise _wrong_account()
+        kept["session_token"] = bonk_tokens.store_session_token(link, token)
+    if remember_token is not None:
+        token = _readable_remember_token(remember_token)
+        if not any(bonk_tokens.keeps_remember_token(link, token) for link in links):
+            result = _checked_remember_token(token, spend_budget)
+            link = links.filter(bonk_player__bonk_id=result.bonk_id).first()
+            if link is None:
+                raise _wrong_account()
+            bonk_tokens.store_login(link, dataclasses.replace(result, remember_token=token))
+            kept["remember_token"] = True
+    return kept
+
+
+def _readable_remember_token(remember_token) -> str:
+    token = (remember_token or "").strip() if isinstance(remember_token, str) else ""
+    if not (REMEMBER_TOKEN_MIN <= len(token) <= REMEMBER_TOKEN_MAX) or not token.isprintable():
+        raise ExtensionProblem(
+            "invalid_remember_token", 400, "That isn't a bonk.io remember-me token."
+        )
+    return token
+
+
+def _checked_remember_token(token: str, spend_budget) -> BonkLoginResult:
+    if rate_limit_cooldowns.remaining(LOGIN_AUTO_SCRIPT) > 0:
+        raise _login_problem(BonkError.RATE_LIMITED)
+    wait = spend_budget()
+    if wait:
+        raise ExtensionProblem(
+            "busy", 503, "Lots of people are signing in. Try again soon.", retry_after=wait
+        )
+    result = get_client().login_auto(token)
+    if not result.ok:
+        raise _login_problem(result.error)
+    if result.username is None or result.bonk_id is None:
+        raise ExtensionProblem("rejected", 502, "bonk.io didn't say whose account that is.")
+    return result
+
+
+def _wrong_account() -> ExtensionProblem:
+    return ExtensionProblem(
+        "wrong_account", 409, "That bonk.io token is for another account. Sign in again."
+    )
+
+
+def key_for_alt(main_key: ExtensionToken, name: str, *, user_agent: str = "") -> Issued:
+    """Alts follow a linked main (owner, 2026-11-30): the group main's key
+    gets a key, on the same install, for another account in its group, the
+    one now playing on bonk.io. Never the reverse: an alt's key (or a key
+    from an ungrouped account) gets nothing, so an account someone shared
+    can't reach the person's other accounts.
+
+    An alt signed out on this install stays signed out (only a typed bonk.io
+    password or the connect page signs it back in). The alt's key doesn't
+    end when the main's does.
+
+    Raises:
+        ExtensionProblem: not_main (403), not_in_group (404),
+            invalid_install_id (a key from before install ids), signed_out,
+            not_found (staff-only mode and the alt isn't open).
+    """
+    main = main_key.user
+    group = main.account_group if main.account_group_id else None
+    if group is None or group.main_id != main.pk:
+        raise ExtensionProblem(
+            "not_main", 403, "Only your main account's key can link your other accounts."
+        )
+    install_id = _require_install_id(main_key.install_id)
+    alt = next(
+        (
+            member
+            for member in groups.members(main)
+            if member.pk != main.pk and same_name(member.username, name or "")
+        ),
+        None,
+    )
+    if alt is None:
+        raise ExtensionProblem("not_in_group", 404, "That account isn't one of yours on Bonkverse.")
+    if not open_to(alt):
+        raise _not_open()
+    if ExtensionToken.objects.filter(user=alt, install_id=install_id, signed_out=True).exists():
+        raise _signed_out()
+    return _issue(alt, ExtensionToken.FROM_MAIN, user_agent, install_id)
 
 
 # ── On the site: the connect code ────────────────────────────────────
@@ -320,14 +515,35 @@ def signed_in_by_own_proof(request, account: BonkUser | None = None) -> bool:
     )
 
 
+def proven_here(request, account: BonkUser) -> bool:
+    """Whether `account` may be linked to the extension from this browser:
+    signed in here by its own proof, or its group's main is (owner,
+    2026-11-30: "the account or its main"). The main proved the person;
+    their alts are theirs, whichever way each was added."""
+    if signed_in_by_own_proof(request, account):
+        return True
+    group = account.account_group if account.account_group_id else None
+    if group is None or group.main_id == account.pk:
+        return False
+    return signed_in_by_own_proof(request, BonkUser(pk=group.main_id))
+
+
 def connect_target(request, name: str | None) -> BonkUser | None:
     """The account the connect page connects. The extension asks for the
     one playing on bonk.io (`?account=`), which may be another account in
-    this browser's account menu than the active one; None when that account
-    isn't signed in on this browser. Without a name: the active account."""
+    this browser's account menu than the active one, or an account in the
+    group of a main signed in here by its own proof; None when it's neither.
+    Without a name: the active account."""
     if not name:
         return request.user
-    for account in BonkUser.objects.filter(pk__in=groups.signed_in_ids(request)):
+    ids = set(groups.signed_in_ids(request))
+    for account in BonkUser.objects.filter(pk__in=list(ids)).select_related("account_group"):
+        group = account.account_group if account.account_group_id else None
+        if group and group.main_id == account.pk and signed_in_by_own_proof(request, account):
+            ids |= set(
+                BonkUser.objects.filter(account_group_id=group.pk).values_list("pk", flat=True)
+            )
+    for account in BonkUser.objects.filter(pk__in=list(ids)).select_related("account_group"):
         if same_name(account.username, name):
             return account
     return None
@@ -339,10 +555,11 @@ def make_connect_code(request, account: BonkUser | None = None) -> NewCode:
     browser). The account's earlier unused codes stop working.
 
     Raises:
-        groups.NotAllowed: not signed in here, or by a room code alone.
+        groups.NotAllowed: neither it nor its group's main is signed in here
+            by its own proof (a room code alone doesn't count).
     """
     account = account or request.user
-    if not signed_in_by_own_proof(request, account):
+    if not proven_here(request, account):
         raise groups.NotAllowed("Sign in with your password (or on a trusted browser) first.")
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
     expires_at = timezone.now() + timedelta(minutes=CODE_MINUTES)
@@ -464,7 +681,7 @@ def _idle(token: ExtensionToken, now) -> bool:
 
 
 def me(token: ExtensionToken) -> dict:
-    """What the extension may know: its account, whether Wear can use it,
+    """What the extension may know: its account, whether Wear works on it,
     and the person's other accounts only where the site would show them
     anyway: to the group's main, or when the group shows "Also plays as…".
     A key from an alt (say, an account someone shared) doesn't reveal the
@@ -473,13 +690,16 @@ def me(token: ExtensionToken) -> dict:
     group = user.account_group if user.account_group_id else None
     shows_group = group is not None and (group.main_id == user.pk or group.show_on_profiles)
     names = [member.username for member in groups.members(user)] if shows_group else []
-    link = bonk_tokens.link_for_account(user)
     main = group.main.username if shows_group and group.main_id else user.username
+    wear_works = bonk_tokens.wear_works(user)
     return {
         "account": user.username,
         "main": main,
         "group": names or [user.username],
-        "connected_for_wear": bonk_tokens.connection(link)["state"] != "disconnected",
+        # "works", or "needs_password": the one set of words (owner, 2026-11-29).
+        "wear": "works" if wear_works else "needs_password",
+        # Older extension versions (before 1.2) read this.
+        "connected_for_wear": wear_works,
         "source": token.source,
     }
 
@@ -495,8 +715,8 @@ def _sign_out(user_id: int, *, pk: int) -> int:
 
 
 def revoke(token: ExtensionToken) -> None:
-    """The extension signed out: its key stops working, and bonk.io's
-    remember-me token won't sign this install back in."""
+    """The extension signed out: its key stops working, and neither bonk.io's
+    automatic login nor the main's key signs this install back in."""
     _sign_out(token.user_id, pk=token.pk)
     log_event(token.user, "extension_signed_out")
 

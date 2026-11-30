@@ -11,8 +11,10 @@ calls to bonk.io (integrations/bonk_api.py).
 
 JSON contract the frontend relies on (tests/test_wear.py):
 - 401 with auth="bonkverse" -> sign in to the site
-- 401 with auth="bonk"      -> show the bonk.io login modal (no linked
-                               account, or the broker needs the password)
+- 401 with auth="bonk"      -> show the bonk.io login modal, titled with
+                               `account` ("To wear on {account}, sign in
+                               with its password once"): no linked account,
+                               or the broker needs the password
 - 401 without auth          -> the bonk.io credentials were wrong
 - any other failure         -> no modal; show `message` (a sentence):
     422 avatar_too_big   the skin is over bonk.io's size limit
@@ -114,7 +116,15 @@ def _update_failed_response(request, result: BonkAvatarUpdateResult) -> JsonResp
     """The JSON reply when bonk.io didn't apply the skin."""
     if result.error == BonkError.TOKEN_REJECTED:
         # The one case a fresh bonk.io login fixes: open the login modal.
-        return JsonResponse({"ok": False, "auth": "bonk", "error": result.error}, status=401)
+        return JsonResponse(
+            {
+                "ok": False,
+                "auth": "bonk",
+                "error": result.error,
+                "account": request.user.username,
+            },
+            status=401,
+        )
     status, message = _WEAR_FAILURES.get(result.error, _UNKNOWN_FAILURE)
     retry_after = None
     if result.error == BonkError.RATE_LIMITED:
@@ -138,9 +148,11 @@ def _update_failed_response(request, result: BonkAvatarUpdateResult) -> JsonResp
     return response
 
 
-def _reconnect_response() -> JsonResponse:
-    """The one reply that opens the bonk.io login popup."""
-    return JsonResponse({"ok": False, "auth": "bonk"}, status=401)
+def _reconnect_response(request) -> JsonResponse:
+    """The one reply that opens the bonk.io login popup, naming the account
+    Wear needs the password for ("To wear on {account}, sign in with its
+    password once")."""
+    return JsonResponse({"ok": False, "auth": "bonk", "account": request.user.username}, status=401)
 
 
 def _paused_response(request, seconds: int) -> JsonResponse:
@@ -162,7 +174,7 @@ def _paused_response(request, seconds: int) -> JsonResponse:
 def _refusal_response(request, refusal: wearing.Refusal) -> JsonResponse:
     """The JSON reply for a wear that didn't happen (the module's contract)."""
     if refusal.kind == wearing.RECONNECT:
-        return _reconnect_response()
+        return _reconnect_response(request)
     if refusal.kind == wearing.IN_PROGRESS:
         return JsonResponse(
             {"ok": False, "error": "wear_in_progress", "message": _IN_PROGRESS_MESSAGE},
@@ -184,7 +196,7 @@ def _wear(request, skin_code: str) -> tuple[AvatarSlot | None, JsonResponse | No
     response if bonk.io didn't apply it."""
     link = active_link(request)
     if link is None:
-        return None, _reconnect_response()
+        return None, _reconnect_response(request)
     slot = AvatarSlot.choose(
         request.POST.get("slot"), link.active_slot or bonk_session(request).active_slot
     )
@@ -204,17 +216,15 @@ def bonk_login_for_wear(request):
     the player's accounts and switches to it (`switched_to` in the reply), so
     the Wear goes to the account they just typed the password for.
 
-    With "Keep me connected for Wear" ticked (`bonk_remember`), the link keeps
-    a remember-me token and the popup shouldn't be needed again on this
-    account until bonk.io revokes it.
+    The link keeps the Wear token (bonk.io's remember-me token) unless the
+    account chose "Forget Wear token", so the popup shouldn't be needed
+    again on this account until bonk.io revokes it.
     """
     bonk_username = request.POST.get("bonk_username")
     password = request.POST.get("bonk_password")
     if not bonk_username or not password:
         return JsonResponse({"ok": False, "error": "missing_params"}, status=400)
-    remember = request.POST.get("bonk_remember") in ("1", "on", "true")
-
-    attempt = attempt_login(request, bonk_username, password, via="wear", remember=remember)
+    attempt = attempt_login(request, bonk_username, password, via="wear")
     if not attempt.ok:
         # Bad bonk credentials (or held for too many) — 401 WITHOUT an `auth`
         # tag so the client treats it as a credential error, not a
@@ -242,7 +252,7 @@ def bonk_login_for_wear(request):
         # theirs, so it joins their group and becomes the account in use, as
         # "Add account" does (RFC-0003 phase 5). Never linked to this site
         # account: each bonk.io account is its own site account.
-        sign_in(request, result, remember=remember, add=True)
+        sign_in(request, result, add=True)
         return JsonResponse(
             {"ok": True, "active_slot": active_slot, "switched_to": request.user.username}
         )
@@ -252,7 +262,7 @@ def bonk_login_for_wear(request):
     bonk.store_identity(result.username.value, result.bonk_id)
     bonk.store_active_slot(result.active_slot)
     try:
-        connect_from_wear(request.user, result, remember=remember)
+        connect_from_wear(request.user, result)
     except Exception:
         logger.exception("could not link the account after a wear login")
     try:

@@ -228,7 +228,8 @@ def _store(request, password: list[int], unlocked: list[int]) -> None:
 def accounts_for(request) -> list[dict]:
     """The account menu and settings list for this browser: every account in
     the active account's group, with whether it's the active one, the main,
-    signed in here, and connected for Wear. No secrets."""
+    and signed in here. No secrets. (Wear's status shows on Wear itself:
+    RFC-0007 phase 3.)"""
     if not request.user.is_authenticated:
         return []
     here = set(signed_in_ids(request))
@@ -242,19 +243,9 @@ def accounts_for(request) -> list[dict]:
                 "active": account.pk == request.user.pk,
                 "main": group is None or group.main_id == account.pk,
                 "signed_in": account.pk in here,
-                "connected": _connected_for_wear(account),
             }
         )
     return rows
-
-
-def _connected_for_wear(account: BonkUser) -> bool:
-    """Whether Wear can act as `account` without its password: a remember-me
-    token, or a session token that hasn't expired."""
-    for link in BonkAccountLink.objects.filter(user=account, active=True):
-        if link.remember_status == BonkAccountLink.REMEMBER_ACTIVE or link.bonk_token():
-            return True
-    return False
 
 
 # ── Signing in, switching, signing out ───────────────────────────────

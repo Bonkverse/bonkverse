@@ -214,17 +214,22 @@ class BonkAccountLink(models.Model):
     # the player wears in game. Null before RFC-0003 phase 2.
     active_slot = models.PositiveSmallIntegerField(blank=True, null=True)
 
-    # Remember-me (RFC-0003 Part 2): a bonk.io remember-me token, kept only
-    # when the player ticks "Keep me connected for Wear". It works like the
-    # password until bonk.io revokes it, so it's encrypted like the session
-    # token and read only by accounts/bonk_tokens.py (the token broker).
-    REMEMBER_NONE = "none"
+    # Remember-me (RFC-0003 Part 2): a bonk.io remember-me token, the "Wear
+    # token". Kept from every login that brings one (a password login always
+    # asks for one; the extension forwards bonk.io's) unless the player chose
+    # "Forget Wear token" in Settings (REMEMBER_OPTED_OUT, RFC-0007 phase 3).
+    # It works like the password until bonk.io revokes it, so it's encrypted
+    # like the session token and read only by accounts/bonk_tokens.py (the
+    # token broker).
+    REMEMBER_NONE = "none"  # never had one (or "Keep Wear token again")
     REMEMBER_ACTIVE = "active"
     REMEMBER_REVOKED = "revoked"  # bonk.io refused it (login_auto.php: not_found)
+    REMEMBER_OPTED_OUT = "opted_out"  # "Forget Wear token": never keep one
     REMEMBER_STATUSES = [
         (REMEMBER_NONE, "None"),
         (REMEMBER_ACTIVE, "Active"),
         (REMEMBER_REVOKED, "Revoked"),
+        (REMEMBER_OPTED_OUT, "Opted out"),
     ]
     remember_token_encrypted = models.TextField(blank=True, null=True)
     remember_status = models.CharField(
@@ -483,15 +488,20 @@ class DiscordImportConflict(models.Model):
 
 class ExtensionToken(models.Model):
     """The Bonkverse extension's key for one account (accounts/extension.py,
-    ADR 0029). Made from bonk.io's remember-me token (the player is signed in
-    on bonk.io in that browser) or from a connect code made on the site.
-    Only a SHA-256 of the random key is stored; the extension keeps the key."""
+    ADR 0029). Made from a bonk.io token (the player logged in on bonk.io in
+    that browser), from a connect code made on the site, or from the key of
+    the account's group main on the same install. Only a SHA-256 of the
+    random key is stored; the extension keeps the key."""
 
-    BONK_REMEMBER = "bonk_remember"  # proven by bonk.io's remember-me token
+    # Proven by a bonk.io token: remember-me, or (since the phase 3 rework)
+    # a session token from any login. The value predates session tokens.
+    BONK_REMEMBER = "bonk_remember"
     SITE_CONNECT = "site_connect"  # a connect code from a site sign-in
+    FROM_MAIN = "from_main"  # the group main's key on this install asked for it
     SOURCES = [
         (BONK_REMEMBER, "Signed in on bonk.io"),
         (SITE_CONNECT, "Connected on Bonkverse"),
+        (FROM_MAIN, "From your main account"),
     ]
 
     user = models.ForeignKey(
@@ -503,8 +513,9 @@ class ExtensionToken(models.Model):
     # A random id the extension keeps for its install: the same install
     # signing in again replaces its own key, never another device's.
     install_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
-    # The person signed this install out (the extension or Settings). Its
-    # bonk.io remember-me token can't sign it back in; only the connect page.
+    # The person signed this install out (the extension or Settings). bonk.io's
+    # automatic login and the main's key can't sign it back in; only a typed
+    # bonk.io password or the connect page.
     signed_out = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     last_used_at = models.DateTimeField(null=True, blank=True)

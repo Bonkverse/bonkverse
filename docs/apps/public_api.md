@@ -23,8 +23,9 @@ Two URL files, two namespaces:
 
 Also here: BonxBot's API (`bot_urls.py`, `/api/bot/`) and the Bonkverse
 extension's (`ext_urls.py`, `/api/ext/v1/`, namespace `extension_api`,
-`views/extension.py`, ADR 0029: `session/`, `connect/`, `me/`, `wear/`,
-`signout/`, with the extension's own keys from `accounts/extension.py` and
+`views/extension.py`, ADR 0029: `session/` (a remember-me or session
+token), `connect/`, `me/`, `token/` (newer bonk.io tokens), `alt/` (the
+main's key gets its alts' keys), `wear/`, `signout/`, with the extension's own keys from `accounts/extension.py` and
 the `extension` / `extension_signin` rate tiers). A refused wear answers the
 same in both (`views/wear_errors.py`).
 
