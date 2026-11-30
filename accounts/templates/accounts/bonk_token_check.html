@@ -1,0 +1,50 @@
+{% extends 'base.html' %}
+
+{% block title %}bonk.io token check · Bonkverse{% endblock %}
+{% block content_class %}site-page{% endblock %}
+
+{% block content %}
+{# Staff only: does bonk.io accept a player's session token from this server? (accounts/token_check.py) #}
+<div class="bv-main site-narrow">
+  <div class="bv-page-header">
+    <div class="bv-page-header__text">
+      <h1>bonk.io token check</h1>
+      <p class="bv-muted">Paste a bonk.io session token from your own browser. Bonkverse's server uses it once to read your friend list (not a login), then forgets it. It's never saved, logged or shown back.</p>
+    </div>
+  </div>
+
+  {% if result %}
+    {% if result.accepted %}
+      <div class="bv-notice" role="status">
+        <i data-lucide="circle-check" aria-hidden="true"></i>
+        <span><strong>bonk.io accepted it from Bonkverse's server.</strong> A token from your browser works here, even though it was made for {% if result.has_ip %}your IP{% else %}another place{% endif %}.</span>
+      </div>
+    {% elif not result.looks_like_token %}
+      <div class="bv-notice bv-notice--danger" role="status">
+        <i data-lucide="circle-x" aria-hidden="true"></i>
+        <span>That isn't a bonk.io session token (three parts separated by dots).</span>
+      </div>
+    {% else %}
+      <div class="bv-notice bv-notice--danger" role="status">
+        <i data-lucide="circle-x" aria-hidden="true"></i>
+        <span><strong>bonk.io refused it from Bonkverse's server</strong> (Bonkverse: {{ result.error }}{% if result.bonk_error %}, bonk.io: "{{ result.bonk_error }}"{% endif %}).{% if result.hours_left is not None and result.hours_left <= 0 %} It had already expired, so try a fresh one.{% endif %}</span>
+      </div>
+    {% endif %}
+    {% if result.looks_like_token %}
+      <dl class="bv-card site-form-card">
+        <dt>Account in the token</dt><dd>{{ result.name|default:"—" }} (id {{ result.bonk_id|default:"—" }})</dd>
+        <dt>IP inside the token</dt><dd>{{ result.has_ip|yesno:"yes,no" }}</dd>
+        <dt>Time left</dt><dd>{% if result.hours_left is None %}—{% else %}{{ result.hours_left }} hours{% endif %}</dd>
+      </dl>
+    {% endif %}
+  {% endif %}
+
+  <form method="post" class="bv-card bv-form site-form-card" autocomplete="off">
+    {% csrf_token %}
+    <label for="token">Session token</label>
+    <textarea id="token" name="token" rows="4" spellcheck="false" required></textarea>
+    <p class="bv-hint">To get one: on bonk.io, open the browser's developer tools → Network, log in <em>without</em> "Remember me", click the <code>login_legacy.php</code> request → Response, and copy the <code>token</code> value. It works for about a day; logging out on bonk.io doesn't end it.</p>
+    <button type="submit" class="bv-btn bv-btn--primary">Try it once</button>
+  </form>
+</div>
+{% endblock %}

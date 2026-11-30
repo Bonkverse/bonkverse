@@ -158,3 +158,7 @@ accounts/
 It moved here from `skins/` in step 5.5 without moving data (migrations `accounts.0001` and `skins.0033`, both state-only). It keeps its table, and its constraint and index names (they come from the table name). Since 5.5b the token is encrypted with `BONK_TOKEN_KEYS` (`core/token_crypto.py`); `manage.py reencrypt_bonk_tokens` re-encrypts every stored copy after a key change.
 
 `BonkUser` moved here in step 5.5c, also without moving data, and `AUTH_USER_MODEL` is now `accounts.BonkUser`. Django doesn't support switching that setting, so the move pins the old migrations to `skins.bonkuser` and creates the model in `accounts.0001`'s state; [ADR 0017](../adr/0017-user-model-moved-by-pinning-history.md) explains how, and the runbook has the rollback.
+
+## Staff: bonk.io token check
+
+`/staff/bonk-token-check/` (staff only, `accounts/token_check.py`): paste a bonk.io session token from your own browser; the server uses it once for friends.php (not a login) and says whether bonk.io accepted it from Bonkverse's IP. The token is never stored, logged or shown back. It answers whether the extension can use session tokens from logins without "Remember me" (RFC-0007 phase 3 rework).

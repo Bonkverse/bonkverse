@@ -39,8 +39,10 @@ from . import (
     known_accounts,
     link_claims,
     room_claims,
+    token_check,
     used_here,
 )
+from core.auth_guards import staff_required
 from .forms import LoginForm
 from .login_attempts import attempt_login
 from .login_messages import login_failure_message
@@ -661,3 +663,16 @@ def remove_extension_token(request):
     else:
         messages.error(request, "That extension was already signed out.")
     return redirect(_back(request))
+
+
+@staff_required
+@never_cache
+@limit("write", method="POST")
+def bonk_token_check(request):
+    """Staff: does bonk.io accept a player's session token from this server?
+    Paste one, it's tried once (friends.php) and dropped; never stored,
+    logged or shown back (accounts/token_check.py)."""
+    result = None
+    if request.method == "POST":
+        result = token_check.check_session_token(request.POST.get("token", ""))
+    return render(request, "accounts/bonk_token_check.html", {"result": result})
