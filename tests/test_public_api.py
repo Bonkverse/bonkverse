@@ -508,3 +508,20 @@ def test_bulk_lookup_never_sends_login_xp(api, mocked_http):
     body = api.post("/api/v1/lookup/players/", {"usernames": ["Ender"]}).content.decode()
     assert '"xp"' not in body
     assert "123456" not in body
+
+
+def test_opted_out_player_is_private_with_nothing_else(api, mocked_http):
+    from players import opt_out  # noqa: PLC0415
+
+    player = BonkPlayer.objects.create(bonk_id=43, username="Ycreamster")
+    record_worn_skin(player.bonk_id, SKIN_CODE, WornSkinSource.WEAR)
+    opt_out.opt_out(player)
+    mock_lookup(mocked_http, [{"username": "Ycreamster", "games": 826, "level": 161}])
+
+    entry = api.post("/api/v1/lookup/players/", {"usernames": ["Ycreamster"]}).json()["data"][
+        "players"
+    ][0]
+
+    assert entry["status"] == "private"
+    assert entry["level"] is None and entry["games"] is None
+    assert entry["skin"] is None and entry["profile_url"] is None

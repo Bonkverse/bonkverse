@@ -320,7 +320,17 @@ def _ordered_pair(a_id: int, b_id: int) -> tuple[int, int]:
 def add_edges(player: BonkPlayer, friend_pks: Iterable[int]) -> EdgeChanges:
     """An edge between `player` and each friend, with last_confirmed_at = now."""
     now = timezone.now()
-    pairs = [_ordered_pair(player.pk, pk) for pk in friend_pks]
+    # No edges to opted-out players (players/opt_out.py), and none at all for
+    # one who signs in after opting out.
+    if player.opted_out_at is not None:
+        return EdgeChanges(added=0, touched=0)
+    friend_pks = list(friend_pks)
+    skipped = set(
+        BonkPlayer.objects.filter(pk__in=friend_pks, opted_out_at__isnull=False).values_list(
+            "pk", flat=True
+        )
+    )
+    pairs = [_ordered_pair(player.pk, pk) for pk in friend_pks if pk not in skipped]
     if not pairs:
         return EdgeChanges(added=0, touched=0)
 

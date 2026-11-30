@@ -35,6 +35,8 @@ def _tab(request, username, slug, template, build):
     base = selectors.profile_base(username, request.user, active=slug)
     if base is None:
         return render(request, "players/not_found.html", {"username": username}, status=404)
+    if base.get("opted_out"):
+        return render(request, "players/unavailable.html", base, status=404)
     if not base["tab_allowed"]:
         return render(request, "players/tab_unavailable.html", base)
     return render(request, template, {**base, **build(base)})

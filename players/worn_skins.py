@@ -72,7 +72,7 @@ def record_worn_skin(
     # One UPDATE with the age check in its WHERE, so two sightings racing
     # each other can't leave the older one stored.
     stored = (
-        BonkPlayer.objects.filter(bonk_id=bonk_id)
+        BonkPlayer.objects.filter(bonk_id=bonk_id, opted_out_at__isnull=True)
         .filter(Q(worn_skin_seen_at__isnull=True) | Q(worn_skin_seen_at__lte=seen_at))
         .update(
             worn_skin_code=code.decoded,
@@ -122,6 +122,7 @@ def record_replay_skins(sightings) -> int:
                 worn_skin_source = %s
             FROM unnest(%s::text[], %s::text[], %s::timestamptz[]) AS v(k, code, seen_at)
             WHERE lower(p.username) = v.k
+              AND p.opted_out_at IS NULL
               AND (p.worn_skin_seen_at IS NULL OR p.worn_skin_seen_at < v.seen_at)
             """,
             [WornSkinSource.REPLAY.value, keys, codes, times],

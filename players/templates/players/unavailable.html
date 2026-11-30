@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Profile unavailable · Bonkverse{% endblock %}
+{% block content_class %}site-page{% endblock %}
+
+{% block extra_head %}
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="{% static 'players/css/profile.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="bv-main pv">
+  <div class="bv-empty">
+    <i data-lucide="user-x" aria-hidden="true"></i>
+    <h1 class="bv-empty__title pv-name">This profile is unavailable</h1>
+    <p>This player asked not to have a profile on Bonkverse.</p>
+    <div class="pv-empty__actions">
+      <a class="bv-btn bv-btn--primary" href="{% url 'players:players_directory' %}">Search players</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
