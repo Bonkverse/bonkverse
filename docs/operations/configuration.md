@@ -61,7 +61,7 @@ Used by login, friend sync and wearing skins (`integrations/bonk_api.py`,
 | `ONE_CLICK_SIGN_IN_DAYS` | `30` days a browser signs an account back in with one click after its last password or room-code proof (ADR 0025) |
 | `BONXBOT_DATABASE_URL` | unset. Only while running a one-time BonxBot import (`import_bonxbot_skins`, `import_bonxbot_links`): BonxBot's database URL, read only. Delete it afterwards (runbook) |
 | `DISCORD_CONNECT_ENABLED` | empty = Settings' Discord card ("Get a code for /connect") is hidden. Set `1` when BonxBot's `/connect` uses the site (ADR 0028) |
-| `EXTENSION_API_ENABLED` | empty = the extension's API (`/api/ext/v1/`), the connect page and Settings' extension card are off (404 / hidden). Set `1` when the extension that uses them ships (ADR 0029) |
+| `EXTENSION_API_ENABLED` | empty = the extension's API (`/api/ext/v1/`), the connect page and Settings' extension card are off (404 / hidden). `staff` = on only for staff accounts (to try it on the live site; everyone else gets 404 and sees nothing). `1` = on for everyone, when the extension that uses them ships (ADR 0029) |
 
 The `BONK_LOGIN_*` guards and the Turnstile check are explained in
 [bonk/login-rate-limit.md](../bonk/login-rate-limit.md#what-bonkverse-does-about-it).

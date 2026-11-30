@@ -621,8 +621,9 @@ def _own_origins(request) -> set[str]:
 def extension_connect(request):
     """Connect the Bonkverse extension on this browser. GET: the page.
     POST: a one-time code, handed to the extension by the page's script
-    (never shown to type anywhere). 404 while the extension sign-in is off."""
-    if not settings.EXTENSION_API_ENABLED:
+    (never shown to type anywhere). 404 while the extension sign-in is off
+    (or on for staff only and this isn't a staff account)."""
+    if not extension.open_to(request.user):
         raise Http404
     code = None
     if request.method == "POST":

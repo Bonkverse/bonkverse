@@ -45,6 +45,7 @@ from accounts.services import (
     extension_me,
     log_event,
     authenticate_extension,
+    extension_open_to,
     exchange_remember_token,
     redeem_extension_code,
     revoke_extension,
@@ -82,6 +83,8 @@ def extension_endpoint(*methods, keyed=True, tier="extension"):
                 token = authenticate_extension(header.removeprefix("Bearer ").strip())
                 if token is None:
                     return fail("unauthorized", 401, auth="bonkverse")
+                if not extension_open_to(token.user):
+                    return fail("not_found", 404)
                 kwargs["token"] = token
             return view(request, *args, **kwargs)
 

@@ -42,6 +42,8 @@ from collections.abc import Callable
 from datetime import timedelta
 
 from django.conf import settings
+
+from core.bonk.usernames import same_name
 from django.db import models, transaction
 from django.utils import timezone
 
@@ -229,6 +231,9 @@ def exchange_remember_token(
         raise _login_problem(result.error)
     if result.username is None or result.bonk_id is None:
         raise ExtensionProblem("rejected", 502, "bonk.io didn't say whose account that is.")
+    if staff_only() and not _staff_named(result.username.value):
+        # Checked before site_account_for, which would make an account.
+        raise _not_open()
     try:
         user = site_account_for(result.username, result.bonk_id)
     except ProtectedSiteAccount as refusal:
@@ -320,6 +325,31 @@ def make_connect_code(request) -> NewCode:
     return NewCode(code=f"{code[:4]}-{code[4:]}", expires_at=expires_at)
 
 
+def staff_only() -> bool:
+    """The sign-in is on for staff accounts only (EXTENSION_API_ENABLED=staff)."""
+    return settings.EXTENSION_API_ENABLED and settings.EXTENSION_API_MODE == "staff"
+
+
+def open_to(user) -> bool:
+    """Whether the extension sign-in is on for this account: off for
+    everyone, on for everyone, or (staff_only) for staff accounts."""
+    if not settings.EXTENSION_API_ENABLED:
+        return False
+    return not staff_only() or bool(getattr(user, "is_staff", False))
+
+
+def _staff_named(name: str) -> bool:
+    return any(
+        same_name(user.username, name)
+        for user in BonkUser.objects.filter(username__iexact=name, is_staff=True)
+    )
+
+
+def _not_open() -> ExtensionProblem:
+    # The same answer as the sign-in being off, so the extension waits.
+    return ExtensionProblem("not_found", 404, "Not found.")
+
+
 def redeem_connect_code(code: str, *, user_agent: str = "", install_id: str = "") -> Issued:
     """Use a connect code: a key for the account that made it. Signs the
     install back in after a sign-out.
@@ -358,6 +388,8 @@ def redeem_connect_code(code: str, *, user_agent: str = "", install_id: str = ""
             )
         found.used_at = now
         found.save(update_fields=["used_at"])
+        if not open_to(found.account):
+            raise _not_open()
         return _issue(found.account, ExtensionToken.SITE_CONNECT, user_agent, install_id)
 
 
@@ -433,7 +465,7 @@ def revoke(token: ExtensionToken) -> None:
 def settings_card(request) -> dict | None:
     """The extensions signed in to this account, for Settings. None while
     the extension sign-in is off (settings.EXTENSION_API_ENABLED)."""
-    if not settings.EXTENSION_API_ENABLED:
+    if not open_to(request.user):
         return None
     rows = [
         row
