@@ -308,22 +308,42 @@ def _code_hash(code: str) -> str:
     ).hexdigest()
 
 
-def signed_in_by_own_proof(request) -> bool:
-    """Whether the account signed in here proved itself (password,
-    remember-me, trusted browser), not just a room code (ADR 0026)."""
-    return request.user.is_authenticated and request.user.pk not in groups.code_only_ids(request)
+def signed_in_by_own_proof(request, account: BonkUser | None = None) -> bool:
+    """Whether `account` (default: the active one) is signed in on this
+    browser and proved itself (password, remember-me, trusted browser, or
+    unlocked by its group's main), not just a room code (ADR 0026)."""
+    if not request.user.is_authenticated:
+        return False
+    account = account or request.user
+    return account.pk in groups.signed_in_ids(request) and account.pk not in groups.code_only_ids(
+        request
+    )
 
 
-def make_connect_code(request) -> NewCode:
-    """A code the connect page hands to the extension on this browser. The
-    account's earlier unused codes stop working.
+def connect_target(request, name: str | None) -> BonkUser | None:
+    """The account the connect page connects. The extension asks for the
+    one playing on bonk.io (`?account=`), which may be another account in
+    this browser's account menu than the active one; None when that account
+    isn't signed in on this browser. Without a name: the active account."""
+    if not name:
+        return request.user
+    for account in BonkUser.objects.filter(pk__in=groups.signed_in_ids(request)):
+        if same_name(account.username, name):
+            return account
+    return None
+
+
+def make_connect_code(request, account: BonkUser | None = None) -> NewCode:
+    """A code the connect page hands to the extension on this browser, for
+    `account` (default: the active one; else one signed in on this
+    browser). The account's earlier unused codes stop working.
 
     Raises:
-        groups.NotAllowed: signed in by a room code alone.
+        groups.NotAllowed: not signed in here, or by a room code alone.
     """
-    if not signed_in_by_own_proof(request):
+    account = account or request.user
+    if not signed_in_by_own_proof(request, account):
         raise groups.NotAllowed("Sign in with your password (or on a trusted browser) first.")
-    account = request.user
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
     expires_at = timezone.now() + timedelta(minutes=CODE_MINUTES)
     with transaction.atomic():
@@ -345,16 +365,25 @@ def staff_only() -> bool:
 
 def open_to(user) -> bool:
     """Whether the extension sign-in is on for this account: off for
-    everyone, on for everyone, or (staff_only) for staff accounts."""
+    everyone, on for everyone, or (staff_only) for staff accounts and the
+    other accounts in a staff account's group (so staff can try it with
+    their alts)."""
     if not settings.EXTENSION_API_ENABLED:
         return False
-    return not staff_only() or bool(getattr(user, "is_staff", False))
+    if not staff_only():
+        return True
+    if user is None or not getattr(user, "pk", None):
+        return False
+    if user.is_staff:
+        return True
+    group = user.account_group if user.account_group_id else None
+    return bool(group and BonkUser.objects.filter(pk=group.main_id, is_staff=True).exists())
 
 
 def _staff_named(name: str) -> bool:
     return any(
-        same_name(user.username, name)
-        for user in BonkUser.objects.filter(username__iexact=name, is_staff=True)
+        same_name(user.username, name) and open_to(user)
+        for user in BonkUser.objects.filter(username__iexact=name).select_related("account_group")
     )
 
 

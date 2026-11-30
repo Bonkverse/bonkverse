@@ -762,3 +762,65 @@ def test_version_is_null_until_set(client, settings):
 
 def test_version_is_get_only(client):
     assert client.post("/api/ext/v1/version/").status_code == 405
+
+
+# ── Connecting the account playing on bonk.io (?account=) ────────────
+
+
+def _in_one_group_signed_in(client, main, alt):
+    groups.join(main, alt)
+    main.refresh_from_db()
+    alt.refresh_from_db()
+    client.force_login(main)
+    session = client.session
+    session[groups.SIGNED_IN_KEY] = [main.pk, alt.pk]
+    session.save()
+
+
+def test_the_connect_page_links_the_account_the_extension_asked_for(client):
+    """Signed in as the main; the extension is playing as an alt in the menu."""
+    main, alt = UserFactory(username="Tulip"), UserFactory(username="ArcBox")
+    _in_one_group_signed_in(client, main, alt)
+
+    page = client.get("/extension/connect/?account=arcbox")
+    assert page.context["target"] == alt
+    code = client.post("/extension/connect/", {"account": "arcbox"}).context["code"].code
+
+    answer = _post(Client(), "connect/", {"code": code}).json()["data"]
+    assert answer["account"] == "ArcBox"
+    main.refresh_from_db()
+    assert client.session["_auth_user_id"] == str(main.pk), (
+        "the site's active account didn't change"
+    )
+
+
+def test_an_account_not_signed_in_here_gets_a_way_to_add_it(client):
+    _signed_in(client, UserFactory(username="Tulip"))
+    UserFactory(username="Stranger")
+
+    page = client.get("/extension/connect/?account=Stranger")
+
+    assert page.context["target"] is None
+    assert page.context["can_connect"] is False
+    assert "add=1" in page.context["add_url"] and "username=Stranger" in page.context["add_url"]
+    assert "account%3DStranger" in page.context["add_url"], "comes back to this page after"
+    assert client.post("/extension/connect/", {"account": "Stranger"}).context["code"] is None
+
+
+def test_staff_only_opens_to_a_staff_account_s_alts(client, settings):
+    settings.EXTENSION_API_MODE = "staff"
+    main = UserFactory(username="Tulip", is_staff=True)
+    alt = UserFactory(username="ArcBox")
+    _in_one_group_signed_in(client, main, alt)
+
+    code = client.post("/extension/connect/", {"account": "ArcBox"}).context["code"].code
+
+    assert _post(Client(), "connect/", {"code": code}).status_code == 201
+
+
+def test_staff_only_still_refuses_an_account_with_no_staff_in_its_group(client, settings):
+    settings.EXTENSION_API_MODE = "staff"
+    main, alt = UserFactory(username="Someone"), UserFactory(username="TheirAlt")
+    _in_one_group_signed_in(client, main, alt)
+
+    assert client.get("/extension/connect/?account=TheirAlt").status_code == 404
