@@ -12,7 +12,7 @@ import pytest
 
 from core.bonk import DEFAULT_SKIN_CODE, InvalidSkinCode, SkinCode
 from core.bonk.skin_codes import MAX_CODE_LENGTH, MAX_LAYERS, MAX_SHAPE_ID
-from tests.factories import SKIN_CODE, SKIN_CODE_DOUBLE_ENCODED
+from tests.factories import SKIN_CODE, SKIN_CODE_DOUBLE_ENCODED, wear_code
 
 # Real codes from the gallery, one per shape of layer list.
 REAL = {
@@ -186,3 +186,47 @@ def test_audit_command_counts_refused_codes():
 
     assert "Checked 2 skin codes: 1 pass, 1 refused." in out.getvalue()
     assert f"not base64: 1: {fake.id}" in out.getvalue()
+
+
+# ── Wear's strict check (ParsedSkin.wear_problems) ─────────────────────────
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"layers": 16},
+        {"scale": 10.0},
+        {"scale": -10.0},
+        {"scale": 0.0},
+        {"angle": 9999.0},
+        {"angle": -9999.0},
+        {"x": 99999.0, "y": -99999.0},
+        {"x": 10000.0},  # bonk.io keeps it (doesn't draw it); not a Wear problem
+    ],
+)
+def test_wearable_skins_have_no_problems(kwargs):
+    assert SkinCode(wear_code(**kwargs)).parse().wear_problems() == []
+
+
+@pytest.mark.parametrize(
+    "kwargs, says",
+    [
+        ({"layers": 17}, "17 shapes"),
+        ({"layers": 51}, "51 shapes"),
+        ({"scale": 10.5}, "scale"),
+        ({"scale": float("nan")}, "scale"),
+        ({"angle": 10000.0}, "angle"),
+        ({"angle": float("inf")}, "angle"),
+        ({"x": 100000.0}, "position"),
+        ({"y": float("-inf")}, "position"),
+    ],
+)
+def test_what_bonk_would_change_is_a_wear_problem(kwargs, says):
+    problems = SkinCode(wear_code(**kwargs)).parse().wear_problems()
+    assert len(problems) == 1 and says in problems[0]
+
+
+def test_reading_stays_lenient_for_the_gallery():
+    # 17+ shapes still read (the gallery keeps them for viewing); only Wear refuses.
+    assert len(SkinCode(wear_code(layers=40)).parse().layers) == 40

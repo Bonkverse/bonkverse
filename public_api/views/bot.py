@@ -18,7 +18,8 @@ the account Discord uses, skins/wearing.py). Errors: invalid_discord_id 400,
 invalid_code 400, code_expired 410, try_again 409, not_linked 404,
 not_your_account 404; equip: invalid_skin 400, skin_not_found 404,
 not_connected 409 (connect it for Wear on the site), wear_in_progress 429,
-rate_limited 429/503 (+ retry_after), avatar_too_big 422, invalid_slot 400,
+rate_limited 429/503 (+ retry_after), avatar_too_big 422, not_wearable 422
+(+ "detail": bonk.io would reset a value or the skin has 17+ shapes), invalid_slot 400,
 unavailable 502, rejected 502.
 
 Errors: unauthorized 401, missing_query 400, invalid_username 400,
