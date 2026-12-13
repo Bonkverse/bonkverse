@@ -38,6 +38,7 @@ from django.utils import timezone
 from core.bonk import InvalidSkinCode, SkinCode
 from core.bonk.skin_codes import MAX_LAYERS, MAX_SHAPE_ID
 from skins.models import Skin, SkinDraft, SkinDraftVersion
+from skins.skin_import import canonical_link
 
 Reason = SkinDraftVersion.Reason
 
@@ -159,8 +160,44 @@ class Saved:
     version: SkinDraftVersion | None  # the version kept by this save, if any
 
 
-def create(user, *, data: dict, code: str, published: Skin | None = None) -> SkinDraft:
-    """A new draft; DraftError("draft_limit") past MAX_DRAFTS."""
+def clean_origin(raw, user) -> dict | None:
+    """Where a new draft started (RFC-0005 2C), checked: a JSON object with
+    `skin` (a Bonkverse skin id) or `link` (a BonkLeagues link) plus its name
+    and creator. A Bonkverse skin's name and creator are read from the skin,
+    never from the request; the person's own skin isn't a remix (None).
+    """
+    if raw in (None, ""):
+        return None
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        raise DraftError("bad_origin", "origin must be JSON.") from None
+    if not isinstance(value, dict):
+        raise DraftError("bad_origin", "origin must be an object.")
+    if value.get("skin") is not None:
+        try:
+            skin = Skin.objects.get(id=int(value["skin"]))
+        except (TypeError, ValueError, Skin.DoesNotExist):
+            return None  # deleted since it was opened: no credit to give
+        if skin.is_owned_by(user):
+            return None
+        return {"skin": skin.id, "name": skin.name[:100], "creator": (skin.creator or "")[:100]}
+    link = canonical_link(value.get("link"))
+    if link is None or len(link) > 500:
+        raise DraftError("bad_origin", "origin needs a Bonkverse skin or a BonkLeagues link.")
+
+    def text(key):
+        v = value.get(key)
+        return v.strip()[:100] if isinstance(v, str) else ""
+
+    return {"link": link, "name": text("name"), "creator": text("creator")}
+
+
+def create(
+    user, *, data: dict, code: str, published: Skin | None = None, origin: dict | None = None
+) -> SkinDraft:
+    """A new draft; DraftError("draft_limit") past MAX_DRAFTS. `origin` comes
+    from clean_origin."""
     with transaction.atomic():
         # Locks the account's drafts so two creates can't both pass the count.
         count = len(SkinDraft.objects.select_for_update().filter(user=user).values_list("id"))
@@ -175,6 +212,7 @@ def create(user, *, data: dict, code: str, published: Skin | None = None) -> Ski
             data=data,
             skin_code=code,
             published_skin=published,
+            origin=origin,
         )
 
 
@@ -324,6 +362,7 @@ def summary(draft: SkinDraft) -> dict:
         "updated_at": draft.updated_at.isoformat(),
         "published": {"id": published.id, "name": published.name} if published else None,
         "unpublished_changes": unpublished_changes(draft),
+        "origin": draft.origin,
     }
 
 

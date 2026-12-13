@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.db import models
-from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.indexes import GinIndex, HashIndex
 from django.contrib.postgres.search import SearchVector, SearchVectorField
 import uuid
 from django.urls import reverse
@@ -87,6 +87,19 @@ class Skin(models.Model):
         db_default=CreatorSource.LEGACY,
     )
 
+    # Remix credit (RFC-0005 2C, owner 2026-12-13): set when a skin is first
+    # published from a skin opened in the editor that someone else made, and
+    # never removed. remix_of points at a Bonkverse skin; the name, creator
+    # and link are kept as text too, so the credit stays if the original is
+    # deleted, and for BonkLeagues skins that aren't on Bonkverse (link set,
+    # remix_of empty).
+    remix_of = models.ForeignKey(
+        "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="remixes"
+    )
+    remix_of_name = models.CharField(max_length=1000, blank=True, default="")
+    remix_of_creator = models.CharField(max_length=1000, blank=True, default="")
+    remix_of_link = models.URLField(max_length=500, blank=True, default="")
+
     # Full-text search data, kept up to date by Postgres on every insert/update.
     # Same fields and weights the search page always used; storing it lets a GIN
     # index find matches instead of rebuilding this for every row on every search.
@@ -116,6 +129,10 @@ class Skin(models.Model):
             ),
             # Newest sort, New Releases, and the "added today" header count.
             models.Index(fields=["-created_at"], name="skin_created_at_desc"),
+            # Finding a published skin by its exact code (the editor's Open box,
+            # skins/skin_source.py). A hash index: codes can be longer than a
+            # b-tree entry allows.
+            HashIndex(fields=["skin_code"], name="skin_code_hash"),
         ]
 
     def __str__(self):
@@ -216,6 +233,11 @@ class SkinDraft(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     last_version_at = models.DateTimeField(null=True, blank=True)
+    # Where the draft started, when it was opened from someone else's skin
+    # (RFC-0005 2C): {"skin": id, "name", "creator"} for a Bonkverse skin, or
+    # {"link", "name", "creator"} for a BonkLeagues one. Set when the draft
+    # is made and never changed, so the remix credit can't be dropped.
+    origin = models.JSONField(null=True, blank=True)
 
     class Meta:
         ordering = ["-updated_at"]

@@ -23,6 +23,8 @@
 
 {% block content_class %}site-page{% endblock %}
 
+{% block extra_head %}<link rel="stylesheet" href="{% static 'skins/css/remix.css' %}">{% endblock %}
+
 {% block content %}
 {% load bv_links %}
 {% with image=skin.image_url|default:'/static/images/default_skin.png' creator_url=skin.creator|profile_url %}
@@ -57,6 +59,14 @@ js/skin_detail.js; Copy link is ui/ui.js; Report is core/js/bv-report.js.
           <h1 class="bv-skin-detail__title" id="skin-title">{{ skin.name }}</h1>
           {% if skin.creator %}
             <p class="bv-creator">by {% if creator_url %}<a href="{{ creator_url }}">{{ skin.creator }}</a>{% else %}{{ skin.creator }}{% endif %}</p>
+          {% endif %}
+          {# Remix credit, added by the editor when it was published and never removed (RFC-0005 2C). #}
+          {% if skin.remix_of_name or skin.remix_of_link %}
+            <p class="bv-remix-of">
+              <i data-lucide="git-fork" aria-hidden="true"></i>
+              Remix of
+              {% if skin.remix_of %}<a href="{{ skin.remix_of.get_absolute_url }}">{{ skin.remix_of_name|default:"a skin" }}</a>{% elif skin.remix_of_link %}<a href="{{ skin.remix_of_link }}" target="_blank" rel="noopener">{{ skin.remix_of_name|default:"a skin" }}</a>{% else %}{{ skin.remix_of_name }}{% endif %}{% if skin.remix_of_creator %} by {{ skin.remix_of_creator }}{% endif %}{% if skin.remix_of_link and not skin.remix_of %} on BonkLeagues{% endif %}
+            </p>
           {% endif %}
         </div>
         <button class="bv-fav" type="button" aria-pressed="{% if is_favorited %}true{% else %}false{% endif %}"
@@ -93,6 +103,12 @@ js/skin_detail.js; Copy link is ui/ui.js; Report is core/js/bv-report.js.
         <a class="bv-btn bv-btn--ghost" href="{{ editor_url }}" target="_blank" rel="noopener">
           <i data-lucide="pencil" aria-hidden="true"></i>Skin editor
         </a>
+        {% if beta_url %}
+          <a class="bv-btn bv-btn--ghost" href="{{ beta_url }}" target="_blank" rel="noopener"
+             title="Open it in the new skin editor (beta). Publishing your changes credits this skin.">
+            <i data-lucide="sparkles" aria-hidden="true"></i>Edit in beta
+          </a>
+        {% endif %}
         {% if skin.link %}
           <a class="bv-btn bv-btn--ghost" href="{{ skin.link }}" target="_blank" rel="noopener">
             <i data-lucide="external-link" aria-hidden="true"></i>Bonkleagues
@@ -109,6 +125,18 @@ js/skin_detail.js; Copy link is ui/ui.js; Report is core/js/bv-report.js.
       </div>
     </div>
   </section>
+
+  {% if remixes %}
+    <section class="bv-remixes" aria-labelledby="remixes-title">
+      <h2 class="bv-remixes__title" id="remixes-title">Remixes</h2>
+      <p class="bv-hint">Skins made from this one in the skin editor{% if more_remixes %}, newest first{% endif %}.</p>
+      <div class="bv-remixes__grid">
+        {% for s in remixes %}
+          {% include 'skins/partials/_skin_card_compact.html' with skin=s card_class='bv-remix-tile' name_len=24 %}
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
 </div>
 {% endwith %}
 

@@ -24,7 +24,7 @@ from core.ratelimits import limit
 from accounts.services import log_event
 from integrations.cloudflare import purge_media_paths
 from skins import editing
-from skins.models import CreatorSource, Skin, SkinVersion, SubmissionSource
+from skins.models import CreatorSource, Skin, SkinDraft, SkinVersion, SubmissionSource
 from skins.skin_media import bundle_from_svg, save_render
 from skins.submitters import Submission
 from core.auth_guards import api_login_required
@@ -54,8 +54,10 @@ def publish_skin(request):
     """
     Publish a skin from the Bonkverse skin editor.
     Expected POST (multipart/form-data): skin_name, skin_code, svg.
-    Optional: tags (a JSON list of strings) and update (the id of one of the
-    signed-in account's skins, to publish over it instead of making a new one).
+    Optional: tags (a JSON list of strings), update (the id of one of the
+    signed-in account's skins, to publish over it instead of making a new one)
+    and draft (the account's draft being published: a new skin gets the
+    draft's remix credit, see remix_fields).
     `creator` is the authenticated user's username; a `creator` field is ignored.
     """
     if request.method != "POST":
@@ -143,6 +145,7 @@ def publish_skin(request):
         skin_code=skin_code,
         image_url="",
         uuid=uuid.uuid4(),
+        **remix_fields(request),
         **Submission(
             source=SubmissionSource.EDITOR,
             creator_source=CreatorSource.SUBMITTER,
@@ -161,6 +164,36 @@ def publish_skin(request):
 
     log_event(request.user, "skin_uploaded", skin=skin, source="editor")
     return _reply(request, skin, updated=False, status=201)
+
+
+def remix_fields(request) -> dict:
+    """Remix credit for a new skin (RFC-0005 2C, owner 2026-12-13): taken from
+    the publishing account's own draft (`draft`), whose origin was set when
+    it was made and can't be changed, so the credit can't be left off by the
+    editor. Nothing for a draft that isn't a remix, or no draft."""
+    try:
+        draft = SkinDraft.objects.get(id=int(request.POST.get("draft") or 0), user=request.user)
+    except (ValueError, SkinDraft.DoesNotExist):
+        return {}
+    origin = draft.origin or {}
+    if origin.get("skin"):
+        original = Skin.objects.filter(id=origin["skin"]).first()
+        if original is not None and original.is_owned_by(request.user):
+            return {}
+        return {
+            "remix_of": original,
+            "remix_of_name": (original.name if original else origin.get("name", ""))[:1000],
+            "remix_of_creator": ((original.creator if original else origin.get("creator")) or "")[
+                :1000
+            ],
+        }
+    if origin.get("link"):
+        return {
+            "remix_of_name": origin.get("name", "")[:1000],
+            "remix_of_creator": origin.get("creator", "")[:1000],
+            "remix_of_link": origin["link"][:500],
+        }
+    return {}
 
 
 def _update(request, skin, *, name, code, tags, bundle):
@@ -219,6 +252,11 @@ def _reply(request, skin, *, updated, status):
                 "image_url": skin.image_url,
                 "share_url": share_url,
                 "page_url": page_url,
+                "remix_of": (
+                    {"name": skin.remix_of_name, "creator": skin.remix_of_creator}
+                    if skin.remix_of_name or skin.remix_of_link
+                    else None
+                ),
             },
         },
         status=status,
