@@ -62,7 +62,7 @@ js/skin_detail.js; Copy link is ui/ui.js; Report is core/js/bv-report.js.
           {% endif %}
           {# What bonk.io does with it when worn (RFC-0005 2D). #}
           {% if wear_note %}
-            <p class="bv-wear-note bv-wear-note--{{ wear_note.kind }}">
+            <p class="bv-wear-note bv-wear-note--{{ wear_note.kind }}" id="wear-note">
               <i data-lucide="{% if wear_note.kind == 'no' %}ban{% else %}triangle-alert{% endif %}" aria-hidden="true"></i>
               {{ wear_note.text }}
             </p>
@@ -94,7 +94,10 @@ js/skin_detail.js; Copy link is ui/ui.js; Report is core/js/bv-report.js.
             <i data-lucide="arrow-down" aria-hidden="true"></i><span class="down-count">{{ skin.downvotes }}</span>
           </button>
         </div>
-        {% if user.is_authenticated %}
+        {% if skin.cant_wear %}
+          {# The note under the name says why (RFC-0005 2D). #}
+          <button class="bv-btn bv-btn--primary bv-wear" type="button" disabled aria-describedby="wear-note">Wear</button>
+        {% elif user.is_authenticated %}
           <button class="bv-btn bv-btn--primary bv-wear" type="button">Wear</button>
         {% else %}
           <a class="bv-btn bv-btn--primary bv-wear" href="{% url 'accounts:login' %}?next={{ request.path|urlencode }}">Log in to wear</a>

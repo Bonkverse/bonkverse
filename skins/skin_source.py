@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from core.bonk import InvalidSkinCode, SkinCode
 from skins.models import Skin
@@ -63,6 +63,10 @@ class Source:
     skin: Skin | None = None  # the Bonkverse skin it is, if any
     # A BonkLeagues skin that isn't on Bonkverse: who it's credited to there.
     bonkleagues: dict | None = None  # {"link", "name", "creator"}
+    # A Bonkverse skin whose stored code can't be read (WearStatus.DAMAGED):
+    # skin_code is the stored code as it is, for an editor to open as best
+    # it can; its name and creator still come along for the credit.
+    damaged: bool = False
 
 
 def resolve(text: str, *, site_hosts=()) -> Source:
@@ -114,7 +118,12 @@ def _from_link(text: str, site_hosts) -> Source:
                 raise NO_SUCH_SKIN
             if not skin.skin_code:
                 raise NOT_A_SKIN
-            return Source(kind="bonkverse", skin_code=_code(skin.skin_code), skin=skin)
+            try:
+                return Source(kind="bonkverse", skin_code=_code(skin.skin_code), skin=skin)
+            except SourceError:
+                return Source(
+                    kind="bonkverse", skin_code=_stored(skin.skin_code), skin=skin, damaged=True
+                )
 
     # A skin editor link, from either editor (or any link carrying ?skin=).
     # Read by hand: a query parser turns an unencoded "+" (base64) into a space.
@@ -123,6 +132,17 @@ def _from_link(text: str, site_hosts) -> Source:
         code = _code(value.group(1))
         return Source(kind="editor_link", skin_code=code, skin=find_by_code(code))
     raise NOT_A_SKIN
+
+
+def _stored(raw: str) -> str:
+    """A stored code with its URL-encoding undone (it may be encoded more than
+    once), without checking it's a skin."""
+    code = raw.strip()
+    for _ in range(3):
+        if "%" not in code:
+            break
+        code = unquote(code)
+    return code
 
 
 def _code(raw: str) -> str:

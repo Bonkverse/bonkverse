@@ -74,8 +74,8 @@ def test_changing_the_code_updates_them_even_with_update_fields():
     assert skin.wear_status == WearStatus.ADJUSTED
 
 
-def test_a_code_that_isnt_a_skin_has_no_status():
-    skin = SkinFactory(skin_code="not a skin")
+def test_a_skin_without_a_code_has_no_status():
+    skin = SkinFactory(skin_code="")
     skin.refresh_from_db()
     assert skin.wear_status is None and skin.layer_count is None
 
@@ -149,3 +149,50 @@ def test_bot_api_gives_shapes_and_wear_status(client, settings):
     assert data["shapes"] == 17
     assert data["wear_status"] == "too_many"
     assert data["wearable"] is False
+
+
+# --- codes that can't be read (WearStatus.DAMAGED) --------------------------------
+
+DAMAGED = "CgcDYQACCSEBCgcFYWwAAQV8"  # cut short, and shape 1404 doesn't exist
+
+
+def test_a_code_that_cant_be_read_is_damaged():
+    skin = SkinFactory(skin_code=DAMAGED)
+    skin.refresh_from_db()
+    assert (skin.wear_status, skin.layer_count) == (WearStatus.DAMAGED, None)
+    assert skin.cant_wear
+
+
+def test_skin_page_says_a_damaged_skin_cant_be_worn_and_greys_out_wear(client):
+    skin = SkinFactory(skin_code=DAMAGED)
+    page = _page(client, skin)
+    assert "Can&#x27;t be worn in bonk.io (its code is damaged)." in page
+    assert '<button class="bv-btn bv-btn--primary bv-wear" type="button" disabled' in page
+    assert "Log in to wear" not in page  # no point signing in
+
+
+def test_wear_stays_for_skins_that_can_be_worn(client):
+    page = _page(client, SkinFactory(skin_code=wear_code(scale=40)))
+    assert "Log in to wear" in page and 'bv-wear" type="button" disabled' not in page
+
+
+def test_cards_badge_damaged_skins_and_grey_out_wear(client):
+    SkinFactory(name="Crowd Damaged", skin_code=DAMAGED)
+    html = client.get("/search/?q=Crowd").content.decode()
+    assert "Its code is damaged, so this can't be worn." in html
+    assert 'disabled title="This skin can\'t be worn in bonk.io"' in html
+
+
+def test_skin_source_still_names_a_damaged_bonkverse_skin(client):
+    skin = SkinFactory(name="Glitchy", creator="ninga 15", skin_code=DAMAGED.replace("=", "%3D"))
+    reply = client.get(
+        "/api/skin-source/", {"q": f"https://bonkverse.io/skins/detail/{skin.id}"}
+    ).json()
+    assert reply["ok"] and reply["damaged"] is True
+    assert reply["skin"]["name"] == "Glitchy" and reply["skin"]["creator"] == "ninga 15"
+    assert reply["skin_code"] == DAMAGED
+
+
+def test_a_pasted_damaged_code_is_still_refused(client):
+    reply = client.get("/api/skin-source/", {"q": DAMAGED}).json()
+    assert reply["ok"] is False
