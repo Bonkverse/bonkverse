@@ -11,6 +11,8 @@ import json
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
+from django.views.decorators.http import require_GET
 from django.views.decorators.http import require_POST
 
 from core.auth_guards import api_login_required
@@ -87,3 +89,36 @@ def bulk_delete_skins(request):
     deleted_ids = [skin.id for skin in candidates if skin.is_owned_by(request.user)]
     candidates.filter(id__in=deleted_ids).delete()
     return JsonResponse({"ok": True, "data": {"deleted_ids": deleted_ids}})
+
+
+MAX_LISTED = 500
+
+
+@require_GET
+@api_login_required
+@limit("drafts", key="user_or_ip")
+def my_skins_api(request):
+    """Your published skins, newest first, for the skin editor's Skins page
+    (RFC-0005 2B): what Publish made, with codes to draw thumbnails and open
+    them in the editor."""
+    skins = Skin.objects.made_by(request.user.username).order_by("-created_at")[:MAX_LISTED]
+    return JsonResponse(
+        {
+            "ok": True,
+            "skins": [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "skin_code": s.skin_code or "",
+                    "image_url": s.image_url or "",
+                    "page_url": request.build_absolute_uri(
+                        reverse("skins:skin_detail", kwargs={"skin_id": s.id})
+                    ),
+                    "upvotes": s.upvotes,
+                    "created_at": s.created_at.isoformat(),
+                    "updated_at": (s.updated_at or s.created_at).isoformat(),
+                }
+                for s in skins
+            ],
+        }
+    )

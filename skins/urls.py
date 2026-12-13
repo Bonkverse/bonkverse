@@ -59,6 +59,7 @@ urlpatterns = [
     path("api/publish-skin/", publish.publish_skin, name="publish_skin"),
     path("api/bot/skins/", bot_skins.submit_skin, name="api_bot_submit_skin"),
     # The skin editor's cloud drafts (RFC-0005 2B)
+    path("api/my-skins/", my_skins.my_skins_api, name="api_my_skins"),
     path("api/drafts/", drafts.draft_list, name="api_drafts"),
     path("api/drafts/<int:draft_id>/", drafts.draft_detail, name="api_draft"),
     path("api/drafts/<int:draft_id>/delete/", drafts.draft_delete, name="api_draft_delete"),
