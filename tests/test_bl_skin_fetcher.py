@@ -115,3 +115,14 @@ def test_info_asks_without_media_and_needs_only_the_code(mocked_http):
 def test_info_failures_are_results_not_exceptions(mocked_http, reply, error):
     mocked_http.get(FETCHER_URL, **reply)
     assert fetch_info(FETCHER_URL, LINK).error == error
+
+
+def test_bonkleagues_placeholder_author_is_no_author(mocked_http):
+    """Skins saved on BonkLeagues without an author are listed as by "Bonk
+    Leagues Skin Editor" (fetcher logs, 2026-12-12): not a player."""
+    mocked_http.get(FETCHER_URL, json=_reply(author="Bonk Leagues Skin Editor"))
+    assert fetch(FETCHER_URL, LINK).skin.author is None
+    mocked_http.get(
+        FETCHER_URL, json={"skinCode": "CgcDYQACCSEB", "author": "bonk leagues skin editor"}
+    )
+    assert fetch_info(FETCHER_URL, LINK).info.author is None

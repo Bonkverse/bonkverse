@@ -228,6 +228,22 @@ def test_no_bonkleagues_author_credits_the_uploader(user_client, mocked_http):
     assert (skin.creator, skin.creator_source) == (" Spaced  Uploader", "submitter")
 
 
+@pytest.mark.parametrize("author", ["Bonk Leagues Skin Editor", "bonk leagues skin editor "])
+def test_bonkleagues_placeholder_author_credits_the_uploader_without_asking(
+    user_client, mocked_http, author
+):
+    """BonkLeagues lists skins saved without an author as by "Bonk Leagues
+    Skin Editor" (fetcher logs, 2026-12-12). That isn't a player: the
+    uploader is credited, as for no author at all (owner, 2026-12-13)."""
+    _fetcher_replies(mocked_http, author=author)
+
+    response = _upload(user_client)
+
+    assert "creator_check" not in (response.context or {})
+    skin = Skin.objects.get()
+    assert (skin.creator, skin.creator_source) == (" Spaced  Uploader", "submitter")
+
+
 def test_duplicate_link_is_refused_before_fetching(user_client, mocked_http):
     SkinFactory(link=LINK)
 

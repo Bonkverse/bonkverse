@@ -135,9 +135,19 @@ def _text_or_none(value) -> str | None:
     return value.strip() or None
 
 
+# What BonkLeagues lists as the author of a skin saved without one (seen in
+# the fetcher's logs, 2026-12-12: "'Connecting Dots X' by Bonk Leagues Skin
+# Editor"). It isn't a player: such a skin has no BonkLeagues author, so an
+# upload credits the uploader (owner, 2026-12-13) and a remix credits no one.
+NO_AUTHOR_PLACEHOLDERS = frozenset({"bonk leagues skin editor"})
+
+
 def _username_or_none(value) -> str | None:
-    """A bonk.io name exactly as given (spaces can be part of it), or None if blank."""
+    """A bonk.io name exactly as given (spaces can be part of it), or None if
+    blank or BonkLeagues' no-author placeholder."""
     if not isinstance(value, str) or not value.strip():
+        return None
+    if value.strip().lower() in NO_AUTHOR_PLACEHOLDERS:
         return None
     return value
 

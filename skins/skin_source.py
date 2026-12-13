@@ -100,7 +100,8 @@ def _from_link(text: str, site_hosts) -> Source:
             bonkleagues={
                 "link": canonical_link(text),
                 "name": (fetched.info.name or "")[:100],
-                "creator": bonkleagues_author(fetched.info.author)[:100],
+                # No author (or BonkLeagues' placeholder, see bl_skin_fetcher): no credit.
+                "creator": (fetched.info.author or "")[:100],
             },
         )
 
@@ -122,19 +123,6 @@ def _from_link(text: str, site_hosts) -> Source:
         code = _code(value.group(1))
         return Source(kind="editor_link", skin_code=code, skin=find_by_code(code))
     raise NOT_A_SKIN
-
-
-# What BonkLeagues lists as the author of a skin saved without one (seen
-# in the fetcher's logs, 2026-12-12: "'Connecting Dots X' by Bonk Leagues
-# Skin Editor"). It isn't a player, so it's no credit.
-BONKLEAGUES_NO_AUTHOR = {"bonk leagues skin editor"}
-
-
-def bonkleagues_author(author: str | None) -> str:
-    """A BonkLeagues author for credit, or "" for none or the placeholder."""
-    if not author or author.strip().lower() in BONKLEAGUES_NO_AUTHOR:
-        return ""
-    return author
 
 
 def _code(raw: str) -> str:
