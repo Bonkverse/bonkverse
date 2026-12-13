@@ -1,21 +1,30 @@
-"""Publishing a skin from the Bonkverse skin editor (POST /api/skins/publish/).
+"""Publishing a skin from the Bonkverse skin editor (POST /api/publish-skin/).
 
-Owns: the endpoint, its validation and its JSON reply.
+Owns: the endpoint, its validation and its JSON reply, and publishing an
+update over one of your own skins (RFC-0005 phase 2): the skin keeps its id,
+page, votes and favourites, and its previous name and code are kept as a
+SkinVersion (the newest SkinVersion.KEEP are kept).
 Does not own: SVG safety rules (svg_sanitizer.py), what counts as a skin code
-(core/bonk/skin_codes.py) or writing the files and image rows (skin_media.py).
+(core/bonk/skin_codes.py), tag rules (editing.py) or writing the files and
+image rows (skin_media.py).
 """
 
+import json
 import logging
 import re
 import uuid
 
+from django.db import transaction
 from django.http import HttpResponseNotAllowed, JsonResponse
 from django.urls import reverse
+from django.utils import timezone
 
 from core.bonk import InvalidSkinCode, SkinCode
 from core.ratelimits import limit
 from accounts.services import log_event
-from skins.models import CreatorSource, Skin, SubmissionSource
+from integrations.cloudflare import purge_media_paths
+from skins import editing
+from skins.models import CreatorSource, Skin, SkinVersion, SubmissionSource
 from skins.skin_media import bundle_from_svg, save_render
 from skins.submitters import Submission
 from core.auth_guards import api_login_required
@@ -32,6 +41,8 @@ logger = logging.getLogger(__name__)
 # exception text (details go to the server log).
 IMAGES_FAILED = "Couldn't make this skin's images. Try again later."
 INVALID_CODE = "That isn't a bonk.io skin code. Publish from the skin editor."
+NOT_YOURS = "You can only update your own skins. Publish it as a new skin instead."
+GONE = "That skin isn't on Bonkverse any more. Publish it as a new skin instead."
 
 # Validation
 SKIN_NAME_PATTERN = re.compile(r"^[A-Za-z0-9 _]+$")
@@ -43,6 +54,8 @@ def publish_skin(request):
     """
     Publish a skin from the Bonkverse skin editor.
     Expected POST (multipart/form-data): skin_name, skin_code, svg.
+    Optional: tags (a JSON list of strings) and update (the id of one of the
+    signed-in account's skins, to publish over it instead of making a new one).
     `creator` is the authenticated user's username; a `creator` field is ignored.
     """
     if request.method != "POST":
@@ -70,6 +83,25 @@ def publish_skin(request):
         return JsonResponse({"error": "Skin name must be under 1000 characters"}, status=422)
     if not svg_file and not svg_text:
         return JsonResponse({"error": "SVG content is required"}, status=422)
+    # Tags typed on the beta's Publish form (the current editor sends none).
+    tags = None
+    if "tags" in request.POST:
+        try:
+            tags = editing.clean_tags(json.loads(request.POST["tags"] or "[]"))
+        except (ValueError, editing.EditError) as e:
+            message = str(e) if isinstance(e, editing.EditError) else "Tags must be a list."
+            return JsonResponse({"error": message}, status=422)
+
+    # Publishing over one of your own skins.
+    target = None
+    if request.POST.get("update"):
+        try:
+            target = Skin.objects.get(id=int(request.POST["update"]))
+        except (ValueError, Skin.DoesNotExist):
+            return JsonResponse({"error": GONE}, status=404)
+        if not target.is_owned_by(request.user):
+            return JsonResponse({"error": NOT_YOURS}, status=403)
+
     # The code is stored and served as this skin's code (wear, editor,
     # re-render), so it must be a real skin: text or other data is refused.
     try:
@@ -102,6 +134,9 @@ def publish_skin(request):
         logger.exception("publish skin: could not draw PNGs from the SVG")
         return JsonResponse({"error": IMAGES_FAILED}, status=500)
 
+    if target is not None:
+        return _update(request, target, name=skin_name, code=skin_code, tags=tags, bundle=bundle)
+
     skin = Skin.objects.create(
         name=skin_name,
         creator=creator,
@@ -114,6 +149,9 @@ def publish_skin(request):
             user=request.user,
         ).skin_fields(),
     )
+    if tags is not None:
+        skin.labels = editing.labels_with_tags(skin.labels, tags)
+        skin.save(update_fields=["labels"])
     try:
         save_render(skin, bundle)
     except OSError:
@@ -121,14 +159,58 @@ def publish_skin(request):
         skin.delete()
         return JsonResponse({"error": IMAGES_FAILED}, status=500)
 
+    log_event(request.user, "skin_uploaded", skin=skin, source="editor")
+    return _reply(request, skin, updated=False, status=201)
+
+
+def _update(request, skin, *, name, code, tags, bundle):
+    """Publish over `skin` (its owner's check is done): keep its previous name
+    and code as a version, then replace them and its images."""
+    with transaction.atomic():
+        skin = Skin.objects.select_for_update().get(id=skin.id)
+        latest = skin.versions.order_by("-number").first()
+        SkinVersion.objects.create(
+            skin=skin,
+            number=(latest.number + 1) if latest else 1,
+            name=skin.name,
+            skin_code=skin.skin_code or "",
+            # When the replaced version went live: its last update, else the skin's creation.
+            created_at=skin.updated_at or skin.created_at,
+        )
+        stale = skin.versions.order_by("-number")[SkinVersion.KEEP :].values_list("id", flat=True)
+        SkinVersion.objects.filter(id__in=list(stale)).delete()
+
+        skin.name, skin.skin_code = name, code
+        fields = ["name", "skin_code", "updated_at"]
+        skin.updated_at = timezone.now()
+        if tags is not None:
+            skin.labels = editing.labels_with_tags(skin.labels, tags)
+            fields.append("labels")
+        skin.save(update_fields=fields)
+        # Inside the transaction: if the files can't be written, the name and
+        # code roll back and the old images stay.
+        try:
+            paths = save_render(skin, bundle)
+        except OSError:
+            logger.exception("publish update %s: could not write media files", skin.id)
+            transaction.set_rollback(True)
+            return JsonResponse({"error": IMAGES_FAILED}, status=500)
+
+    # Drop Cloudflare's cached copies so the new images show straight away.
+    purge_media_paths([f"/media/{rel_path}" for rel_path in paths.values()])
+    log_event(request.user, "skin_updated", skin=skin, source="editor")
+    return _reply(request, skin, updated=True, status=200)
+
+
+def _reply(request, skin, *, updated, status):
     share_url = request.build_absolute_uri(
         reverse("skins:share_skin", kwargs={"skin_id": skin.id, "uuid": skin.uuid})
     )
-
-    log_event(request.user, "skin_uploaded", skin=skin, source="editor")
+    page_url = request.build_absolute_uri(reverse("skins:skin_detail", kwargs={"skin_id": skin.id}))
     return JsonResponse(
         {
             "success": True,
+            "updated": updated,
             "skin": {
                 "id": skin.id,
                 "uuid": str(skin.uuid),
@@ -136,7 +218,8 @@ def publish_skin(request):
                 "creator": skin.creator,
                 "image_url": skin.image_url,
                 "share_url": share_url,
+                "page_url": page_url,
             },
         },
-        status=201,
+        status=status,
     )

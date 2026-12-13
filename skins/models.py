@@ -49,6 +49,9 @@ class Skin(models.Model):
     )  # Store the extracted image URL
     skin_code = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # When its owner last published an update over it from the editor
+    # (skins/views/publish.py); null if never. Earlier versions: SkinVersion.
+    updated_at = models.DateTimeField(blank=True, null=True)
     description = models.TextField(blank=True, null=True)
     labels = models.JSONField(
         blank=True, null=True
@@ -161,6 +164,32 @@ class SkinImage(models.Model):
 
     def __str__(self):
         return f"{self.kind} image for {self.skin.name}"
+
+
+class SkinVersion(models.Model):
+    """An earlier name and code of a published skin, kept when its owner
+    publishes an update over it from the skin editor (RFC-0005 phase 2).
+
+    The images aren't kept: they can be drawn again from the code. Only the
+    newest KEEP versions of a skin are kept.
+    """
+
+    KEEP = 20
+
+    skin = models.ForeignKey("skins.Skin", on_delete=models.CASCADE, related_name="versions")
+    number = models.PositiveIntegerField()  # 1 for the first published version
+    name = models.CharField(max_length=1000)
+    skin_code = models.TextField()
+    created_at = models.DateTimeField()  # when this version was published
+
+    class Meta:
+        ordering = ["-number"]
+        constraints = [
+            models.UniqueConstraint(fields=["skin", "number"], name="skin_version_unique_number")
+        ]
+
+    def __str__(self):
+        return f"{self.skin_id} v{self.number}: {self.name}"
 
 
 # Old migrations (0016) import the validator by this path; keep it.
