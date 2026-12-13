@@ -326,3 +326,40 @@ def test_my_skins_lists_your_published_skins_newest_first(client, maker):
 
 def test_my_skins_needs_sign_in(client):
     assert client.get("/api/my-skins/").status_code == 401
+
+
+# ── A published draft leaves Drafts until it changes (owner, 2026-12-13) ──
+
+
+def test_a_draft_matching_its_published_skin_has_no_unpublished_changes(client, maker):
+    skin = SkinFactory(creator="Maker", name="Best Skin", skin_code=SKIN_CODE)
+    draft_id = create(client, published=skin.id, name="Best Skin").json()["draft"]["id"]
+    listed = client.get("/api/drafts/").json()["drafts"][0]
+    assert listed["published"] == {"id": skin.id, "name": "Best Skin"}
+    assert listed["unpublished_changes"] is False
+
+    # The same code URL-encoded is still the same skin.
+    encoded = SKIN_CODE.replace("+", "%2B").replace("=", "%3D")
+    save(client, draft_id, 1, published=skin.id, name="Best Skin", skin_code=encoded)
+    assert client.get("/api/drafts/").json()["drafts"][0]["unpublished_changes"] is False
+
+
+def test_editing_or_renaming_a_published_draft_shows_unpublished_changes(client, maker):
+    skin = SkinFactory(creator="Maker", name="Best Skin", skin_code=SKIN_CODE)
+    draft_id = create(client, published=skin.id, name="Best Skin").json()["draft"]["id"]
+    save(client, draft_id, 1, published=skin.id, name="Best Skin v2")
+    assert client.get("/api/drafts/").json()["drafts"][0]["unpublished_changes"] is True
+
+    unpublished = create(client).json()["draft"]
+    assert unpublished["published"] is None and unpublished["unpublished_changes"] is False
+
+
+def test_my_skins_names_each_skins_draft(client, maker):
+    with_draft = SkinFactory(creator="Maker", name="Edited", skin_code=SKIN_CODE)
+    SkinFactory(creator="Maker", name="Plain")
+    older = create(client, published=with_draft.id, name="Edited").json()["draft"]["id"]
+    newer = create(client, published=with_draft.id, name="Edited, changed").json()["draft"]["id"]
+    skins = {s["name"]: s for s in client.get("/api/my-skins/").json()["skins"]}
+    assert skins["Edited"]["draft_id"] == newer != older  # the newest
+    assert skins["Edited"]["unpublished_changes"] is True
+    assert skins["Plain"]["draft_id"] is None and skins["Plain"]["unpublished_changes"] is False

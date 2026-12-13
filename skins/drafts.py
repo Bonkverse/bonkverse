@@ -282,8 +282,32 @@ def name_version(draft_id: int, user, number: int, label) -> SkinDraftVersion:
     return version
 
 
+def _same_code(a: str, b: str) -> bool:
+    """Two codes for the same skin, however URL-encoded."""
+    try:
+        return SkinCode(a or "").decoded == SkinCode(b or "").decoded
+    except (InvalidSkinCode, ValueError):
+        return (a or "") == (b or "")
+
+
+def unpublished_changes(draft: SkinDraft) -> bool:
+    """Whether a draft linked to a published skin differs from it (its code
+    or name), i.e. has edits that haven't been published yet.
+
+    The Skins page shows a published draft under Published, and back under
+    Drafts only while this is true (owner, 2026-12-13).
+    """
+    skin = draft.published_skin
+    if skin is None:
+        return False
+    return draft.name != skin.name or not _same_code(draft.skin_code, skin.skin_code)
+
+
 def summary(draft: SkinDraft) -> dict:
-    """A draft for lists (no data): what the start screen and My skins show."""
+    """A draft for lists (no data): what the start screen and My skins show.
+
+    `unpublished_changes` is only meaningful when `published` is set.
+    """
     published = draft.published_skin
     return {
         "id": draft.id,
@@ -293,6 +317,7 @@ def summary(draft: SkinDraft) -> dict:
         "shapes": len(draft.data.get("shapes", [])),
         "updated_at": draft.updated_at.isoformat(),
         "published": {"id": published.id, "name": published.name} if published else None,
+        "unpublished_changes": unpublished_changes(draft),
     }
 
 
