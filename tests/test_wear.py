@@ -79,7 +79,7 @@ class TestWearSkin:
         response = bonk_session_client.post(_wear_url(skin.id))
 
         assert response.status_code == 200
-        assert response.json() == {"ok": True, "slot": 2}
+        assert response.json() == {"ok": True, "slot": 2, "adjusted": None}
         sent = _sent_form(bonk_accepts.calls[0])
         assert sent == {
             "task": "updateavatar",
@@ -279,18 +279,17 @@ class TestWearSkinCode:
 
         response = bonk_session_client.post(self.URL, {"skin_code": SKIN_CODE, "slot": "1"})
 
-        assert response.json() == {"ok": True, "slot": 1}
+        assert response.json() == {"ok": True, "slot": 1, "adjusted": None}
         assert _sent_form(call.calls[0])["newavatar"] == SKIN_CODE
 
-    # Wear refuses what bonk.io would change, with no override (owner,
-    # 2026-12-12); nothing is sent to bonk.io.
+    # Wear refuses what bonk.io can't wear: over 16 shapes, or a value that
+    # isn't a number; nothing is sent to bonk.io (owner, 2026-12-12, -13).
     @pytest.mark.parametrize(
         "code, says",
         [
             (wear_code(layers=17), "17 shapes"),
-            (wear_code(scale=11), "scale"),
-            (wear_code(angle=float("nan")), "angle"),
-            (wear_code(x=100000), "position"),
+            (wear_code(angle=float("nan")), "isn't a number"),
+            (wear_code(x=float("inf")), "isn't a number"),
             ("RAWCODE", "isn't a bonk.io skin code"),
         ],
     )
@@ -307,6 +306,25 @@ class TestWearSkinCode:
             c.request.url != BONK_AVATAR_UPDATE_URL for c in mocked_http.calls
         )
 
+    # A shape bonk.io adjusts (too big, small or far out) is worn, with a
+    # warning (owner, 2026-12-13; it was refused before).
+    @pytest.mark.parametrize(
+        "code",
+        [wear_code(scale=11), wear_code(angle=10000), wear_code(x=100000), wear_code(y=-100000)],
+    )
+    def test_a_skin_bonk_adjusts_is_worn_with_a_warning(
+        self, bonk_session_client, mocked_http, code
+    ):
+        call = mocked_http.post(
+            BONK_AVATAR_UPDATE_URL, json=load_bonk_fixture("avatar_update_success")
+        )
+
+        reply = bonk_session_client.post(self.URL, {"skin_code": code, "slot": "1"}).json()
+
+        assert reply["ok"] and "bonk.io adjusts shape 1" in reply["adjusted"]
+        assert "may not look exactly as shown" in reply["adjusted"]
+        assert _sent_form(call.calls[0])["newavatar"] == code
+
     def test_16_shapes_and_the_limits_themselves_are_wearable(
         self, bonk_session_client, mocked_http
     ):
@@ -315,7 +333,7 @@ class TestWearSkinCode:
 
         response = bonk_session_client.post(self.URL, {"skin_code": code, "slot": "1"})
 
-        assert response.json() == {"ok": True, "slot": 1}
+        assert response.json() == {"ok": True, "slot": 1, "adjusted": None}
 
 
 class TestBonkLoginForWear:

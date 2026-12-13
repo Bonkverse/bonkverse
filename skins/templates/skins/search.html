@@ -41,6 +41,11 @@
             <option value="upvotes"   {% if sort == "upvotes"   %}selected{% endif %}>Most upvoted</option>
           </select>
         </label>
+        {# Leaves out skins that can't be worn in bonk.io (over 16 shapes, broken values; RFC-0005 2D). #}
+        <label class="bv-check site-search-wearable">
+          <input type="checkbox" name="wearable" value="1"{% if wearable %} checked{% endif %}>
+          <span>Wearable only</span>
+        </label>
       </div>
       <p class="bv-small bv-muted site-search-summary">Results for “{{ query }}”</p>
     {% endif %}

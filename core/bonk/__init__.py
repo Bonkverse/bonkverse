@@ -15,6 +15,8 @@ from core.bonk.skin_codes import (
     ParsedSkin,
     SkinCode,
     SkinLayer,
+    WearCheck,
+    WearStatus,
 )
 from core.bonk.slots import AvatarSlot
 from core.bonk.usernames import BonkUsername, InvalidUsername, fold, same_name
@@ -28,6 +30,8 @@ __all__ = [
     "InvalidUsername",
     "ParsedSkin",
     "SkinCode",
+    "WearCheck",
+    "WearStatus",
     "SkinLayer",
     "fold",
     "same_name",

@@ -265,7 +265,15 @@ def wear(request, token):
         log_event(account, "skin_worn", skin=skin, source="extension")
     except Exception:  # bonk.io applied it: never answer an error for that
         logger.exception("could not log an extension wear")
-    return ok({"account": account.username, "slot": slot.number, "skin_id": skin.pk})
+    return ok(
+        {
+            "account": account.username,
+            "slot": slot.number,
+            "skin_id": skin.pk,
+            # bonk.io adjusts a shape (too big, small or far out): a sentence; else null.
+            "adjusted": wearing.adjusted_note(skin.skin_code),
+        }
+    )
 
 
 @csrf_exempt

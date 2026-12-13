@@ -1,4 +1,25 @@
-/* Remix credit and the Remixes list on a skin's page (RFC-0005 2C). */
+/* Remix credit and the Remixes list on a skin's page (RFC-0005 2C), and
+   the line about wearing it (2D). */
+.bv-wear-note {
+  display: flex;
+  gap: 0.4em;
+  align-items: flex-start;
+  margin: var(--bv-space-2) 0 0;
+  font-size: var(--bv-text-sm);
+}
+.bv-wear-note svg,
+.bv-wear-note i {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+}
+.bv-wear-note--no {
+  color: var(--bv-danger);
+}
+.bv-wear-note--adjusted {
+  color: var(--bv-muted);
+}
 .bv-remix-of {
   display: flex;
   flex-wrap: wrap;

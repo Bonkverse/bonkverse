@@ -304,7 +304,9 @@ def wear_skin_code(request):
     if error_response:
         return error_response
     log_event(request.user, "skin_worn", metadata={"source": "editor_unsaved"})
-    return JsonResponse({"ok": True, "slot": slot.number})
+    return JsonResponse(
+        {"ok": True, "slot": slot.number, "adjusted": wearing.adjusted_note(skin_code)}
+    )
 
 
 @api_login_required
@@ -321,7 +323,9 @@ def wear_skin(request, skin_id: int):
     if error_response:
         return error_response
     log_event(request.user, "skin_worn", skin=skin)
-    return JsonResponse({"ok": True, "slot": slot.number})
+    return JsonResponse(
+        {"ok": True, "slot": slot.number, "adjusted": wearing.adjusted_note(skin.skin_code)}
+    )
 
 
 # How old the stored slots may be before opening Wear refreshes them with

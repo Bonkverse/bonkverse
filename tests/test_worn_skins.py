@@ -201,7 +201,7 @@ class TestWearRecordsWornSkin:
 
         response = wearing_client.post(f"/api/skins/{skin.id}/wear/")
 
-        assert response.json() == {"ok": True, "slot": 2}
+        assert response.json() == {"ok": True, "slot": 2, "adjusted": None}
 
     def test_a_link_without_a_known_active_slot_records_nothing(
         self, bonk_session_client, bonk_accepts

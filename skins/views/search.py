@@ -18,6 +18,7 @@ from django.db.models import Max, Min
 from django.shortcuts import render
 from django.utils import timezone
 
+from core.bonk import WearStatus
 from core.db import time_limited_queries
 from core.ratelimits import limit
 from skins.models import Skin
@@ -59,6 +60,11 @@ def search_skins(request):
     page_number = request.GET.get("page", 1)
 
     skins = Skin.objects.search(query, mode) if query else _random_sample(PER_PAGE)
+    # "Wearable only": leave out skins bonk.io won't wear (over 16 shapes,
+    # broken values). Skins it adjusts still count (RFC-0005 2D).
+    wearable = request.GET.get("wearable") == "1"
+    if wearable:
+        skins = skins.filter(wear_status__in=WearStatus.CAN_WEAR)
 
     # ── Sorting ───────────────────────────────────────────────────
     if sort == "newest":
@@ -122,6 +128,7 @@ def search_skins(request):
                 "mode": mode if query else None,  # mode/sort are only meaningful with a query
                 "sort": sort,
                 "tz_offset": request.GET.get("tz_offset"),
+                "wearable": "1" if wearable else None,
             }.items()
             if v
         }
@@ -141,6 +148,7 @@ def search_skins(request):
             "base_qs": base_qs,
             "elided_range": elided_page_range(page_obj),
             "search_error": search_error,
+            "wearable": wearable,
             # The skin just uploaded (upload's redirect): the page's highlight.
             "new_skin_id": _new_skin_id(request),
         },

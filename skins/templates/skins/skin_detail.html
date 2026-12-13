@@ -60,6 +60,13 @@ js/skin_detail.js; Copy link is ui/ui.js; Report is core/js/bv-report.js.
           {% if skin.creator %}
             <p class="bv-creator">by {% if creator_url %}<a href="{{ creator_url }}">{{ skin.creator }}</a>{% else %}{{ skin.creator }}{% endif %}</p>
           {% endif %}
+          {# What bonk.io does with it when worn (RFC-0005 2D). #}
+          {% if wear_note %}
+            <p class="bv-wear-note bv-wear-note--{{ wear_note.kind }}">
+              <i data-lucide="{% if wear_note.kind == 'no' %}ban{% else %}triangle-alert{% endif %}" aria-hidden="true"></i>
+              {{ wear_note.text }}
+            </p>
+          {% endif %}
           {# Remix credit, added by the editor when it was published and never removed (RFC-0005 2C). #}
           {% if skin.remix_of_name or skin.remix_of_link %}
             <p class="bv-remix-of">

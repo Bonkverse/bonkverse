@@ -8,8 +8,9 @@ stored as a code. `SkinCode.from_avatar()` goes the other way: it writes a
 code from the `{layers, bc}` form a replay stores, as the editor writes codes.
 
 Reading a code is lenient (the gallery keeps skins bonk.io wouldn't show as
-made, e.g. 17+ layers). `ParsedSkin.wear_problems()` is the strict check
-Wear uses: it matches the skin editor's src/engine/bonk/native.js and bonk.io's
+made, e.g. 17+ layers). `ParsedSkin.wear_check()` says what bonk.io does
+with it when worn (WearStatus: as made, adjusted, or refused);
+`wear_problems()` lists every value bonk.io wouldn't keep. They match the skin editor's src/engine/bonk/native.js and bonk.io's
 own Skin.makeSafe / Skin.fromObject (skin-editor
 docs/bonk-skin-specification.md).
 """
@@ -85,10 +86,67 @@ class SkinLayer:
     color: int
 
 
+class WearStatus:
+    """What bonk.io does with a skin when it's worn (owner, 2026-12-13).
+
+    - WEARABLE: worn exactly as made.
+    - ADJUSTED: worn, but bonk.io resets a shape's scale, angle or position
+      that's past what it keeps, so it may not look exactly as made.
+    - TOO_MANY: over WEAR_MAX_LAYERS shapes; bonk.io shows other players
+      only the base color, so it can't be worn.
+    - BROKEN: a shape's number isn't a number (NaN or infinity); can't be
+      worn.
+    """
+
+    WEARABLE = "ok"
+    ADJUSTED = "adjusted"
+    TOO_MANY = "too_many"
+    BROKEN = "broken"
+    CHOICES = [
+        (WEARABLE, "Wearable"),
+        (ADJUSTED, "Wearable, adjusted by bonk.io"),
+        (TOO_MANY, "Over 16 shapes"),
+        (BROKEN, "Broken values"),
+    ]
+    CAN_WEAR = (WEARABLE, ADJUSTED)
+
+
+@dataclass(frozen=True)
+class WearCheck:
+    status: str  # WearStatus
+    layers: int
+    adjusted: tuple[int, ...] = ()  # shape numbers (1 = bottom) bonk.io adjusts
+    broken: tuple[int, ...] = ()  # shape numbers with NaN or infinity
+
+
 @dataclass(frozen=True)
 class ParsedSkin:
     base_color: int
     layers: tuple[SkinLayer, ...]  # in slot order (bottom to top)
+
+    def wear_check(self) -> WearCheck:
+        """What bonk.io does with this skin when it's worn (WearStatus)."""
+        adjusted, broken = [], []
+        for n, layer in enumerate(self.layers, start=1):
+            values = (
+                (layer.scale, WEAR_MAX_SCALE),
+                (layer.angle, WEAR_MAX_ANGLE),
+                (layer.x, WEAR_MAX_POSITION),
+                (layer.y, WEAR_MAX_POSITION),
+            )
+            if any(not math.isfinite(v) for v, _ in values):
+                broken.append(n)
+            elif any(abs(v) > limit for v, limit in values):
+                adjusted.append(n)
+        if len(self.layers) > WEAR_MAX_LAYERS:
+            status = WearStatus.TOO_MANY
+        elif broken:
+            status = WearStatus.BROKEN
+        elif adjusted:
+            status = WearStatus.ADJUSTED
+        else:
+            status = WearStatus.WEARABLE
+        return WearCheck(status, len(self.layers), tuple(adjusted), tuple(broken))
 
     def wear_problems(self) -> list[str]:
         """Why bonk.io wouldn't wear this skin as it is, as sentences

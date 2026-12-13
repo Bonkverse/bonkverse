@@ -5,7 +5,7 @@ from django.contrib.postgres.search import SearchVector, SearchVectorField
 import uuid
 from django.urls import reverse
 
-from core.bonk import same_name
+from core.bonk import InvalidSkinCode, SkinCode, WearStatus, same_name
 from core.validators import validate_bonk_username
 
 
@@ -33,6 +33,23 @@ class CreatorSource(models.TextChoices):
     LEGACY = "legacy", "Before creators' sources were recorded"
 
 
+def check_code(skin_code):
+    """core.bonk.WearCheck for a skin code, or None if it isn't a skin."""
+    if not skin_code:
+        return None
+    try:
+        return SkinCode(skin_code).parse().wear_check()
+    except (InvalidSkinCode, ValueError):
+        return None
+
+
+def wear_fields(skin_code):
+    """(wear_status, layer_count) for Skin's stored fields; (None, None)
+    when the code isn't a skin."""
+    check = check_code(skin_code)
+    return (check.status, check.layers) if check else (None, None)
+
+
 class Skin(models.Model):
     name = models.CharField(max_length=1000, default="UnnamedSkin")
     link = models.URLField(
@@ -48,6 +65,16 @@ class Skin(models.Model):
         default="https://bonkleagues.io/api/avatar.svg?skinCode=CgcDYQACCQkBCgcFYWwAAQBNPlt5PUI19d8%2FGMUDPsJvGgAAAAAAAAoFAAEATT5beT1CNfXfvvn8kL80i70BAAAAAAAKBQABAEs%2BgkonQjVq%2FL2vivk9L4r5AAAAzxsPCgUAAQANP1yl2D9VbKUAAAAAAAAAAAAAAM8bDwAAAAA%3D",
     )  # Store the extracted image URL
     skin_code = models.TextField(blank=True, null=True)
+    # What bonk.io does with it when worn (core.bonk.WearStatus) and its
+    # shape count, from skin_code, set on every save that writes the code
+    # (save() below); null for a code that isn't a skin, or a row saved in
+    # bulk before `python manage.py set_wear_status` filled it in. Skin
+    # pages, cards, search's "Wearable only" and the bot API read them
+    # (RFC-0005 2D, owner 2026-12-13).
+    wear_status = models.CharField(
+        max_length=10, choices=WearStatus.CHOICES, blank=True, null=True, db_index=True
+    )
+    layer_count = models.PositiveSmallIntegerField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     # When its owner last published an update over it from the editor
     # (skins/views/publish.py); null if never. Earlier versions: SkinVersion.
@@ -137,6 +164,19 @@ class Skin(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.link})"
+
+    def save(self, *args, **kwargs):
+        fields = kwargs.get("update_fields")
+        if fields is None or "skin_code" in fields:
+            self.wear_status, self.layer_count = wear_fields(self.skin_code)
+            if fields is not None:
+                kwargs["update_fields"] = {*fields, "wear_status", "layer_count"}
+        super().save(*args, **kwargs)
+
+    @property
+    def wear_check(self):
+        """core.bonk.WearCheck for this skin's code, or None (not a skin)."""
+        return check_code(self.skin_code)
 
     def get_absolute_url(self):
         return reverse("skins:skin_detail", kwargs={"skin_id": self.id})
