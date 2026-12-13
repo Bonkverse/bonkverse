@@ -18,6 +18,8 @@ def wear_note_for(skin) -> dict | None:
     "text"}, or None when bonk.io wears it as made (or it isn't a skin)."""
     check = skin.wear_check
     if check is None:
+        if skin.skin_code:
+            return {"kind": "no", "text": "Can't be worn in bonk.io (its code is damaged)."}
         return None
     if check.status == WearStatus.TOO_MANY:
         return {

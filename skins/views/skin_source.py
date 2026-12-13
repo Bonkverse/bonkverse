@@ -43,5 +43,6 @@ def skin_source(request):
                 else None
             ),
             "bonkleagues": source.bonkleagues,
+            "damaged": source.damaged,
         }
     )

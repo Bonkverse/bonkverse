@@ -44,10 +44,12 @@ def check_code(skin_code):
 
 
 def wear_fields(skin_code):
-    """(wear_status, layer_count) for Skin's stored fields; (None, None)
-    when the code isn't a skin."""
+    """(wear_status, layer_count) for Skin's stored fields: (DAMAGED, None)
+    for a code that can't be read, (None, None) for no code."""
+    if not skin_code:
+        return (None, None)
     check = check_code(skin_code)
-    return (check.status, check.layers) if check else (None, None)
+    return (check.status, check.layers) if check else (WearStatus.DAMAGED, None)
 
 
 class Skin(models.Model):
@@ -177,6 +179,11 @@ class Skin(models.Model):
     def wear_check(self):
         """core.bonk.WearCheck for this skin's code, or None (not a skin)."""
         return check_code(self.skin_code)
+
+    @property
+    def cant_wear(self) -> bool:
+        """bonk.io can't wear it (WearStatus.CANT_WEAR): Wear is greyed out."""
+        return self.wear_status in WearStatus.CANT_WEAR
 
     def get_absolute_url(self):
         return reverse("skins:skin_detail", kwargs={"skin_id": self.id})
