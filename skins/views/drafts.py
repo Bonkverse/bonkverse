@@ -4,9 +4,11 @@
     POST /api/drafts/                          a new draft: name, data, skin_code, published?
     GET  /api/drafts/<id>/                     one draft, with data
     POST /api/drafts/<id>/                     save: rev, data, skin_code, published?, reason?, force?
+                                               (reason: auto, save, publish or restore)
     POST /api/drafts/<id>/delete/              delete it and its versions
     GET  /api/drafts/<id>/versions/            its versions (no data)
     GET  /api/drafts/<id>/versions/<number>/   one version, with data
+    POST /api/drafts/<id>/versions/<number>/   name it: label ("" un-names it)
 
 Signed in only (401 auth "bonkverse" otherwise, like Wear and Publish).
 Someone else's draft is a 404. A save from an out-of-date copy is a 409
@@ -20,7 +22,7 @@ from django.views.decorators.http import require_GET, require_POST
 from core.auth_guards import api_login_required
 from core.ratelimits import limit
 from skins import drafts
-from skins.models import SkinDraft
+from skins.models import SkinDraft, SkinDraftVersion
 
 NOT_FOUND = {"ok": False, "error": "not_found", "message": "That draft isn't in your account."}
 
@@ -74,8 +76,8 @@ def draft_detail(request, draft_id):
         data, code, published = _read_body(request)
         rev = int(request.POST["rev"]) if request.POST.get("rev") else None
         reason = request.POST.get("reason") or None
-        if reason not in (None, "save", "publish"):
-            raise drafts.DraftError("bad_reason", "reason is save or publish.")
+        if reason not in (None, *drafts.Reason.values):
+            raise drafts.DraftError("bad_reason", "reason is auto, save, publish or restore.")
         saved = drafts.save(
             draft_id,
             request.user,
@@ -130,7 +132,7 @@ def draft_versions(request, draft_id):
         draft = SkinDraft.objects.get(id=draft_id, user=request.user)
     except SkinDraft.DoesNotExist:
         return JsonResponse(NOT_FOUND, status=404)
-    versions = draft.versions.values("number", "reason", "name", "skin_code", "created_at")
+    versions = draft.versions.values("number", "reason", "label", "name", "skin_code", "created_at")
     return JsonResponse(
         {
             "ok": True,
@@ -139,19 +141,32 @@ def draft_versions(request, draft_id):
     )
 
 
-@require_GET
 @api_login_required
 @limit("drafts", key="user_or_ip")
 def draft_version(request, draft_id, number):
+    if request.method == "POST":
+        try:
+            named = drafts.name_version(draft_id, request.user, number, request.POST.get("label"))
+        except SkinDraftVersion.DoesNotExist:
+            return JsonResponse(NOT_FOUND, status=404)
+        return JsonResponse({"ok": True, "version": {"number": named.number, "label": named.label}})
+    if request.method != "GET":
+        return HttpResponseNotAllowed(["GET", "POST"])
     version = (
         SkinDraft.objects.filter(id=draft_id, user=request.user)
-        .values_list("versions__data", "versions__name", "versions__reason", "versions__created_at")
+        .values_list(
+            "versions__data",
+            "versions__name",
+            "versions__reason",
+            "versions__label",
+            "versions__created_at",
+        )
         .filter(versions__number=number)
         .first()
     )
     if version is None:
         return JsonResponse(NOT_FOUND, status=404)
-    data, name, reason, created_at = version
+    data, name, reason, label, created_at = version
     return JsonResponse(
         {
             "ok": True,
@@ -159,6 +174,7 @@ def draft_version(request, draft_id, number):
                 "number": number,
                 "name": name,
                 "reason": reason,
+                "label": label,
                 "created_at": created_at.isoformat(),
                 "data": data,
             },

@@ -172,9 +172,9 @@ def test_saves_count_revs_and_keep_a_version_at_first_then_every_ten_minutes(cli
     second = save(client, draft_id, 2).json()
     assert second["version"] is None  # under ten minutes since the last
 
-    SkinDraft.objects.filter(id=draft_id).update(
-        last_version_at=timezone.now() - timedelta(minutes=11)
-    )
+    long_ago = timezone.now() - timedelta(minutes=11)
+    SkinDraft.objects.filter(id=draft_id).update(last_version_at=long_ago)
+    SkinDraftVersion.objects.filter(draft__id=draft_id).update(created_at=long_ago)
     assert save(client, draft_id, 3).json()["version"]["number"] == 2
 
 
@@ -186,7 +186,8 @@ def test_save_and_publish_always_keep_a_version(client, maker):
         "reason": "save",
     }
     assert save(client, draft_id, 3, reason="publish").json()["version"]["reason"] == "publish"
-    assert save(client, draft_id, 4, reason="other").status_code == 422
+    assert save(client, draft_id, 4, reason="restore").json()["version"]["reason"] == "restore"
+    assert save(client, draft_id, 5, reason="other").status_code == 422
 
 
 def test_only_the_newest_versions_are_kept(client, maker, monkeypatch):
@@ -241,3 +242,87 @@ def test_list_is_newest_first(client, maker):
     b = create(client, name="B").json()["draft"]["id"]
     save(client, a, 1)
     assert [d["id"] for d in client.get("/api/drafts/").json()["drafts"]] == [a, b]
+
+
+# ── Versions like a document history (owner, 2026-12-12) ────────────────
+
+
+def test_a_burst_of_edits_is_one_auto_version(client, maker):
+    draft_id = create(client).json()["draft"]["id"]
+    first = save(client, draft_id, 1, reason="auto", name="a").json()["version"]
+    again = save(client, draft_id, 2, reason="auto", name="b").json()["version"]
+    assert first["number"] == again["number"] == 1  # refreshed, not a new one
+    assert SkinDraftVersion.objects.get().name == "b"
+
+    SkinDraftVersion.objects.update(created_at=timezone.now() - timedelta(minutes=3))
+    assert save(client, draft_id, 3, reason="auto").json()["version"]["number"] == 2
+
+
+def test_a_named_auto_version_is_not_refreshed(client, maker):
+    draft_id = create(client).json()["draft"]["id"]
+    save(client, draft_id, 1, reason="auto")
+    named = client.post(f"/api/drafts/{draft_id}/versions/1/", {"label": "  Before   eyes "})
+    assert named.json() == {"ok": True, "version": {"number": 1, "label": "Before eyes"}}
+    assert save(client, draft_id, 2, reason="auto").json()["version"]["number"] == 2
+    listed = client.get(f"/api/drafts/{draft_id}/versions/").json()["versions"]
+    assert [(v["number"], v["label"]) for v in listed] == [(2, ""), (1, "Before eyes")]
+    assert (
+        client.get(f"/api/drafts/{draft_id}/versions/1/").json()["version"]["label"]
+        == "Before eyes"
+    )
+
+
+def test_naming_someone_elses_version_is_not_found(client, maker):
+    theirs = SkinDraft.objects.create(user=UserFactory(username="Other"), name="x", data={})
+    SkinDraftVersion.objects.create(draft=theirs, number=1, reason="auto", name="x", data={})
+    response = client.post(f"/api/drafts/{theirs.id}/versions/1/", {"label": "mine now"})
+    assert response.status_code == 404
+    assert SkinDraftVersion.objects.get().label == ""
+
+
+NOW = timezone.now()
+
+
+def _v(n, hours_ago, label="", reason="auto"):
+    created = NOW - timedelta(hours=hours_ago)
+    return {"id": n, "number": n, "created_at": created, "label": label, "reason": reason}
+
+
+def test_thinning_keeps_the_last_day_then_hourly_then_daily():
+    versions = [
+        _v(1, 24 * 20 + 0.05),  # three weeks ago, same day as 2 (older)
+        _v(2, 24 * 20),
+        _v(3, 50.05),  # two days ago, same hour as 4 (older)
+        _v(4, 50),
+        _v(5, 2),  # today: all kept
+        _v(6, 1.9),
+        _v(7, 0),
+    ]
+    assert sorted(drafts.versions_to_drop(versions, NOW)) == [1, 3]
+
+
+def test_past_the_cap_the_oldest_ordinary_versions_go(monkeypatch):
+    monkeypatch.setattr(drafts, "KEEP_VERSIONS", 3)
+    versions = [
+        _v(1, 24 * 30, label="First"),
+        _v(2, 24 * 29, reason="publish"),
+        _v(3, 1),
+        _v(4, 0.5),
+        _v(5, 0),
+    ]
+    # Five kept by age, two over the cap: 3 and 4 go; named, published and newest stay.
+    assert sorted(drafts.versions_to_drop(versions, NOW)) == [3, 4]
+
+
+def test_my_skins_lists_your_published_skins_newest_first(client, maker):
+    old = SkinFactory(creator="maker", name="Old")
+    new = SkinFactory(creator="Maker", name="New")
+    SkinFactory(creator="Someone", name="Theirs")
+    skins = client.get("/api/my-skins/").json()["skins"]
+    assert [s["name"] for s in skins] == ["New", "Old"]
+    assert skins[0]["page_url"].endswith(f"/skins/detail/{new.id}")
+    assert skins[1]["id"] == old.id
+
+
+def test_my_skins_needs_sign_in(client):
+    assert client.get("/api/my-skins/").status_code == 401

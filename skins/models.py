@@ -227,16 +227,20 @@ class SkinDraft(models.Model):
 
 class SkinDraftVersion(models.Model):
     """A saved point in a draft's history that its owner can go back to:
-    kept every few minutes of editing, on Save and on Publish."""
+    kept after each burst of edits, on Save, on Publish and on restoring an
+    older version; older ones are thinned (skins/drafts.py). A version with a
+    `label` (named by its owner) is never thinned."""
 
     class Reason(models.TextChoices):
         AUTO = "auto"
         SAVE = "save"
         PUBLISH = "publish"
+        RESTORE = "restore"
 
     draft = models.ForeignKey(SkinDraft, on_delete=models.CASCADE, related_name="versions")
     number = models.PositiveIntegerField()
     reason = models.CharField(max_length=10, choices=Reason.choices)
+    label = models.CharField(max_length=60, blank=True, default="")
     name = models.CharField(max_length=100)
     data = models.JSONField()
     skin_code = models.TextField(blank=True, default="")

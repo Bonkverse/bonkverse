@@ -4,9 +4,18 @@ their account (RFC-0005 phase 2B; owner's decisions 2026-12-12).
 Owns: what a draft may hold (`clean_data`, the editor's own format checked
 field by field), the limits (MAX_DRAFTS per account, KEEP_VERSIONS per
 draft), saving with conflict detection (`save`: a save made from an older
-copy, from another tab or device, is refused unless forced), and when a
-version is kept (on Save, on Publish, and automatically every
-AUTO_VERSION_EVERY of editing).
+copy, from another tab or device, is refused unless forced), when a version
+is kept, and which old versions are thinned (`versions_to_drop`).
+
+Versions (owner, 2026-12-12, like a Google Docs version history):
+- The editor asks for an "auto" version when someone pauses after a burst
+  of edits. One within AUTO_MIN_GAP of the last auto version replaces it,
+  so a burst is one version. A save also keeps one if the last was
+  AUTO_VERSION_EVERY ago (someone who never pauses).
+- Save (Ctrl+S), Publish and Restore always keep one.
+- Thinning: everything from the last day is kept; then the newest per hour
+  for a week; then the newest per day; at most KEEP_VERSIONS. Named versions
+  and Publish versions are never thinned.
 Used by: skins/views/drafts.py (the editor's JSON endpoints).
 Does not own: who is signed in (the views), skin codes (core/bonk), or
 publishing (views/publish.py).
@@ -30,9 +39,13 @@ from core.bonk import InvalidSkinCode, SkinCode
 from core.bonk.skin_codes import MAX_LAYERS, MAX_SHAPE_ID
 from skins.models import Skin, SkinDraft, SkinDraftVersion
 
+Reason = SkinDraftVersion.Reason
+
 MAX_DRAFTS = 50
-KEEP_VERSIONS = 20
+KEEP_VERSIONS = 100
+AUTO_MIN_GAP = timedelta(minutes=2)
 AUTO_VERSION_EVERY = timedelta(minutes=10)
+MAX_LABEL_LENGTH = 60
 MAX_DATA_BYTES = 64 * 1024  # 128 shapes are about 20 KB
 MAX_NAME_LENGTH = 100
 DATA_VERSION = 1  # the editor's draft format (skin-editor src/beta/draft.js)
@@ -172,8 +185,9 @@ def save(
 ) -> Saved:
     """Save over a draft. `rev` is the draft's rev the editor last saw: a
     different one means it was saved elsewhere since, and Conflict is raised
-    (with the stored draft) unless `force`. `reason` "save" or "publish" keeps
-    a version; otherwise one is kept if the last was AUTO_VERSION_EVERY ago.
+    (with the stored draft) unless `force`. `reason` "save", "publish" or
+    "restore" keeps a version; "auto" keeps or refreshes one (see the module
+    docstring); a plain save keeps one if the last was AUTO_VERSION_EVERY ago.
 
     Raises SkinDraft.DoesNotExist for a draft that isn't the user's.
     """
@@ -187,14 +201,33 @@ def save(
         now = timezone.now()
         due = draft.last_version_at is None or now - draft.last_version_at >= AUTO_VERSION_EVERY
         version = None
-        if reason in (SkinDraftVersion.Reason.SAVE, SkinDraftVersion.Reason.PUBLISH) or due:
-            version = _keep_version(draft, reason or SkinDraftVersion.Reason.AUTO)
+        if reason in (Reason.SAVE, Reason.PUBLISH, Reason.RESTORE):
+            version = _keep_version(draft, reason, now)
+        elif reason == Reason.AUTO or due:
+            version = _keep_auto_version(draft, now)
+        if version is not None:
             draft.last_version_at = now
         draft.save()
     return Saved(draft=draft, version=version)
 
 
-def _keep_version(draft: SkinDraft, reason: str) -> SkinDraftVersion:
+def _keep_auto_version(draft: SkinDraft, now) -> SkinDraftVersion:
+    """A new auto version, or the last one refreshed if it's an unnamed auto
+    version from under AUTO_MIN_GAP ago (one burst of edits, one version)."""
+    latest = draft.versions.order_by("-number").first()
+    if (
+        latest
+        and latest.reason == Reason.AUTO
+        and not latest.label
+        and now - latest.created_at < AUTO_MIN_GAP
+    ):
+        latest.name, latest.data, latest.skin_code = draft.name, draft.data, draft.skin_code
+        latest.save(update_fields=["name", "data", "skin_code"])
+        return latest
+    return _keep_version(draft, Reason.AUTO, now)
+
+
+def _keep_version(draft: SkinDraft, reason: str, now) -> SkinDraftVersion:
     latest = draft.versions.order_by("-number").first()
     version = SkinDraftVersion.objects.create(
         draft=draft,
@@ -204,8 +237,48 @@ def _keep_version(draft: SkinDraft, reason: str) -> SkinDraftVersion:
         data=draft.data,
         skin_code=draft.skin_code,
     )
-    stale = list(draft.versions.order_by("-number").values_list("id", flat=True)[KEEP_VERSIONS:])
-    SkinDraftVersion.objects.filter(id__in=stale).delete()
+    kept = draft.versions.values("id", "number", "created_at", "label", "reason")
+    SkinDraftVersion.objects.filter(id__in=versions_to_drop(list(kept), now)).delete()
+    return version
+
+
+def versions_to_drop(versions: list[dict], now) -> list[int]:
+    """Ids of versions thinning removes (see the module docstring).
+
+    versions: dicts with id, number, created_at, label and reason.
+    """
+    newest_first = sorted(versions, key=lambda v: v["number"], reverse=True)
+    keep, drop, seen = [], [], set()
+    for i, v in enumerate(newest_first):
+        age = now - v["created_at"]
+        always = i == 0 or v["label"] or v["reason"] == Reason.PUBLISH
+        if always or age < timedelta(days=1):
+            keep.append(v)
+            continue
+        local = timezone.localtime(v["created_at"])
+        bucket = local.strftime("%Y-%m-%d %H" if age < timedelta(days=7) else "%Y-%m-%d")
+        if bucket in seen:
+            drop.append(v["id"])
+        else:
+            seen.add(bucket)
+            keep.append(v)
+    # Past the cap, the oldest versions that aren't named or published go first.
+    spare = [
+        v
+        for v in reversed(keep[1:])  # never the newest
+        if not (v["label"] or v["reason"] == Reason.PUBLISH)
+    ]
+    extra = len(keep) - KEEP_VERSIONS
+    drop += [v["id"] for v in spare[: max(0, extra)]]
+    return drop
+
+
+def name_version(draft_id: int, user, number: int, label) -> SkinDraftVersion:
+    """Name (or with "" un-name) one of the user's versions; named ones are
+    never thinned. Raises SkinDraftVersion.DoesNotExist if it isn't theirs."""
+    version = SkinDraftVersion.objects.get(draft_id=draft_id, draft__user=user, number=number)
+    version.label = " ".join(str(label or "").split())[:MAX_LABEL_LENGTH]
+    version.save(update_fields=["label"])
     return version
 
 
