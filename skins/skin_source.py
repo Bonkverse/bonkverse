@@ -4,9 +4,10 @@ Owns: telling apart a raw skin code, a skin editor link (`?skin=`), a
 Bonkverse skin page link and a BonkLeagues link; finding the Bonkverse skin
 behind any of them (a raw code counts when it exactly matches a published
 skin's code, owner 2026-12-13); and for a BonkLeagues link, checking whether
-Bonkverse already has it before asking the BL-skin-fetcher service.
+Bonkverse already has it before asking the BL-skin-fetcher service (without
+images: only the code, name and author are needed).
 Does not own: fetching from BonkLeagues (integrations/bl_skin_fetcher.py,
-through skin_import.fetch_skin_cached), what counts as a valid code
+through skin_import.fetch_info_cached), what counts as a valid code
 (core/bonk/skin_codes.py), or the HTTP reply (skins/views/skin_source.py).
 
 A BonkLeagues skin that isn't on Bonkverse is only read, never added: the
@@ -21,7 +22,7 @@ from urllib.parse import quote, urlparse
 
 from core.bonk import InvalidSkinCode, SkinCode
 from skins.models import Skin
-from skins.skin_import import canonical_link, existing_skin, fetch_skin_cached
+from skins.skin_import import canonical_link, existing_skin, fetch_info_cached
 
 # Longest text the Open box accepts (a 128-layer code URL-encoded is ~6 KB).
 MAX_INPUT = 13000
@@ -88,18 +89,19 @@ def _from_link(text: str, site_hosts) -> Source:
             if not skin.skin_code:
                 raise NOT_A_SKIN
             return Source(kind="bonkleagues", skin_code=_code(skin.skin_code), skin=skin)
-        fetched = fetch_skin_cached(canonical_link(text))
-        if fetched.error or not fetched.skin:
+        fetched = fetch_info_cached(canonical_link(text))
+        if fetched.error or not fetched.info:
             raise BONKLEAGUES_DOWN
-        code = _code(fetched.skin.skin_code)
+        code = _code(fetched.info.skin_code)
         return Source(
             kind="bonkleagues",
             skin_code=code,
             skin=find_by_code(code),
             bonkleagues={
                 "link": canonical_link(text),
-                "name": (fetched.skin.name or "")[:100],
-                "creator": (fetched.skin.author or "")[:100],
+                "name": (fetched.info.name or "")[:100],
+                # No author (or BonkLeagues' placeholder, see bl_skin_fetcher): no credit.
+                "creator": (fetched.info.author or "")[:100],
             },
         )
 

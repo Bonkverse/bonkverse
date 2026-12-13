@@ -174,6 +174,28 @@ def fetch_skin_cached(link: str) -> FetchResult:
     return result
 
 
+def fetch_info_cached(link: str):
+    """A BonkLeagues skin's code, name and author (the editor's Open box,
+    skins/skin_source.py), without rendering it: a full fetch already cached
+    (an upload) is reused, otherwise the service is asked with media off and
+    the answer kept for FETCH_CACHE_SECONDS. Failures are never remembered.
+    Returns integrations.bl_skin_fetcher.InfoResult."""
+    from integrations.bl_skin_fetcher import InfoResult, SkinInfo, fetch_skin_info
+
+    full = cache.get(f"bl-fetch:{link}")
+    if full is not None and full.skin:
+        s = full.skin
+        return InfoResult(info=SkinInfo(skin_code=s.skin_code, name=s.name, author=s.author))
+    key = f"bl-info:{link}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    result = fetch_skin_info(link)
+    if not result.error:
+        cache.set(key, result, FETCH_CACHE_SECONDS)
+    return result
+
+
 def import_bonkleagues_skin(
     link: str,
     name: str | None,

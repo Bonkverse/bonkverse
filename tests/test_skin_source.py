@@ -7,8 +7,9 @@ from urllib.parse import quote
 
 import pytest
 
+from django.core.cache import cache
+
 from integrations.bl_skin_fetcher import FetchedSkin, FetchResult
-from skins import skin_source
 from skins.models import Skin, SkinDraft
 from tests.factories import SKIN_CODE, SkinFactory, UserFactory, wear_code
 
@@ -28,26 +29,26 @@ def _media_in_tmp(settings, tmp_path):
     settings.MEDIA_ROOT = tmp_path
 
 
+FETCHER = "https://fetcher.test/api/getSkin"
+
+
 @pytest.fixture
-def fetcher(monkeypatch):
-    """The BL-skin-fetcher, faked; records the links it was asked for."""
-    calls = []
-
-    def fake(link):
-        calls.append(link)
-        return FetchResult(
-            skin=FetchedSkin(
-                skin_code=quote(OTHER_CODE, safe=""),
-                svg=SVG,
-                png=b"png",
-                thumbnail=b"png",
-                name="Green Guy",
-                author="Some Body",
-            )
-        )
-
-    monkeypatch.setattr(skin_source, "fetch_skin_cached", fake)
-    return calls
+def fetcher(mocked_http, settings):
+    """The BL-skin-fetcher service, answering the way it does (shapes taken
+    from its production logs, 2026-12-12): the skin code from the page's
+    og:image (already decoded), and the name and author from its title."""
+    settings.BLSKIN_FETCHER_URL = FETCHER
+    cache.clear()
+    mocked_http.get(
+        FETCHER,
+        json={
+            "name": "Green Guy",
+            "author": "Some Body",
+            "skinCode": OTHER_CODE,
+            "finalUrl": "https://bonkleagues.io/s/Zzz9999",
+        },
+    )
+    return mocked_http
 
 
 def ask(client, q):
@@ -98,17 +99,25 @@ def test_a_deleted_skin_page_says_so(client):
     assert reply.status_code == 404 and "isn't on Bonkverse" in reply.json()["message"]
 
 
+def fetcher_calls(mocked_http):
+    return [c.request for c in mocked_http.calls if c.request.url.startswith(FETCHER)]
+
+
 def test_bonkleagues_link_already_on_bonkverse_is_not_fetched(client, fetcher):
     skin = SkinFactory(link="https://bonkleagues.io/s/AbC1234", skin_code=SKIN_CODE)
     reply = ask(client, "http://www.bonkleagues.io/s/AbC1234/?ref=x").json()
     assert reply["kind"] == "bonkleagues" and reply["skin"]["id"] == skin.id
     assert reply["bonkleagues"] is None
-    assert fetcher == []
+    assert fetcher_calls(fetcher) == []
 
 
 def test_bonkleagues_link_not_on_bonkverse_is_fetched_and_not_added(client, fetcher):
     reply = ask(client, "https://bonkleagues.io/s/Zzz9999").json()
-    assert fetcher == ["https://bonkleagues.io/s/Zzz9999"]
+    calls = fetcher_calls(fetcher)
+    assert len(calls) == 1
+    # Only the code, name and author: the service isn't asked to render it.
+    assert "link=https%3A%2F%2Fbonkleagues.io%2Fs%2FZzz9999" in calls[0].url
+    assert "media" not in calls[0].url
     assert reply["skin_code"] == OTHER_CODE and reply["skin"] is None
     assert reply["bonkleagues"] == {
         "link": "https://bonkleagues.io/s/Zzz9999",
@@ -118,10 +127,59 @@ def test_bonkleagues_link_not_on_bonkverse_is_fetched_and_not_added(client, fetc
     assert not Skin.objects.filter(link__contains="Zzz9999").exists()
 
 
-def test_bonkleagues_fetch_failure_says_what_to_do(client, monkeypatch):
-    monkeypatch.setattr(skin_source, "fetch_skin_cached", lambda link: FetchResult(error="x"))
-    reply = ask(client, "https://bonkleagues.io/s/Zzz9999")
-    assert reply.status_code == 502 and "try again" in reply.json()["message"]
+def test_a_second_lookup_uses_the_cache(client, fetcher):
+    ask(client, "https://bonkleagues.io/s/Zzz9999")
+    ask(client, "https://bonkleagues.io/s/Zzz9999/")
+    assert len(fetcher_calls(fetcher)) == 1
+
+
+def test_an_uploads_full_fetch_is_reused(client, mocked_http, settings):
+    settings.BLSKIN_FETCHER_URL = FETCHER
+    cache.clear()
+    full = FetchedSkin(
+        skin_code=OTHER_CODE, svg=SVG, png=b"p", thumbnail=b"p", name="Up", author="Loader"
+    )
+    cache.set("bl-fetch:https://bonkleagues.io/s/Zzz9999", FetchResult(skin=full), 60)
+    reply = ask(client, "https://bonkleagues.io/s/Zzz9999").json()
+    assert reply["bonkleagues"]["name"] == "Up" and fetcher_calls(mocked_http) == []
+
+
+def test_bonkleagues_placeholder_author_is_no_credit(client, mocked_http, settings):
+    """BonkLeagues lists skins saved without an author as by "Bonk Leagues
+    Skin Editor" (fetcher logs, 2026-12-12)."""
+    settings.BLSKIN_FETCHER_URL = FETCHER
+    cache.clear()
+    mocked_http.get(
+        FETCHER,
+        json={
+            "name": "Connecting Dots X",
+            "author": "Bonk Leagues Skin Editor",
+            "skinCode": OTHER_CODE,
+        },
+    )
+    reply = ask(client, "https://bonkleagues.io/s/77ODtjA").json()
+    assert (
+        reply["bonkleagues"]["creator"] == ""
+        and reply["bonkleagues"]["name"] == "Connecting Dots X"
+    )
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_bonkleagues_fetch_failure_says_what_to_do(client, mocked_http, settings, status):
+    """The service answers 500 for a dead link ("Invalid skin ID!" on
+    BonkLeagues) and other failures alike."""
+    settings.BLSKIN_FETCHER_URL = FETCHER
+    cache.clear()
+    mocked_http.get(
+        FETCHER,
+        status=status,
+        json={"error": "Failed to extract skin", "hint": "Could not find skin code"},
+    )
+    reply = ask(client, "https://bonkleagues.io/s/x123456")
+    assert (
+        reply.status_code == 502
+        and "Check the link opens on BonkLeagues" in reply.json()["message"]
+    )
 
 
 @pytest.mark.parametrize(
