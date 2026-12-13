@@ -354,6 +354,10 @@ class BonkLoginResult:
     # when there was none, and always None from login_auto.php, which
     # doesn't rotate it (lab, 2026-11-24).
     remember_token: str | None = field(default=None, repr=False)
+    # BONK: every slot's skin code, slot 1 first ("avatar1" to "avatar5"); an
+    # empty slot is bonk.io's default skin, anything not a string is None.
+    # None when the answer has no avatar keys at all. Unchecked here.
+    slot_codes: tuple[str | None, ...] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -659,6 +663,7 @@ def _login_result(data: dict, typed_username: str) -> BonkLoginResult:
         friends=_friend_list_or_none(data.get("friends")),
         requests=_friend_list_or_none(data.get("requests")),
         remember_token=remember if isinstance(remember, str) and remember else None,
+        slot_codes=_all_slot_codes(data),
     )
 
 
@@ -689,6 +694,21 @@ def _slot_skin_code(data: dict, slot: AvatarSlot | None) -> str | None:
     if value is None or value == "":
         return DEFAULT_SKIN_CODE
     return value if isinstance(value, str) else None
+
+
+def _all_slot_codes(data: dict) -> tuple[str | None, ...] | None:
+    """Every slot's skin code (see BonkLoginResult.slot_codes)."""
+    keys = [f"avatar{n}" for n in range(AvatarSlot.FIRST, AvatarSlot.LAST + 1)]
+    if not any(k in data for k in keys):
+        return None
+    out = []
+    for key in keys:
+        value = data.get(key)
+        if value is None or value == "":
+            out.append(DEFAULT_SKIN_CODE)
+        else:
+            out.append(value if isinstance(value, str) else None)
+    return tuple(out)
 
 
 def _int_or_none(value) -> int | None:

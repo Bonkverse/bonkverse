@@ -183,6 +183,16 @@ def store_login(link: BonkAccountLink, result: BonkLoginResult) -> None:
     _update(link, **fields)
 
 
+def remember_slot(link: BonkAccountLink, slot, skin_code: str) -> None:
+    """After a Wear: `skin_code` is now in `slot` (if the slots are known)."""
+    codes = link.slot_codes
+    if not isinstance(codes, list) or len(codes) != 5:
+        return
+    codes = list(codes)
+    codes[slot.number - 1] = skin_code
+    _update(link, slot_codes=codes)
+
+
 def store_session_token(link: BonkAccountLink, token: str) -> bool:
     """Keep a session token the extension forwarded for `link` (its `uid`
     already matched by the caller), if it lasts longer than the stored one.
@@ -367,6 +377,9 @@ def _session_fields(result: BonkLoginResult) -> dict:
     # answer: the active slot stays as the last login left it.
     if result.active_slot is not None:
         fields["active_slot"] = result.active_slot.number
+    if result.slot_codes is not None:
+        fields["slot_codes"] = list(result.slot_codes)
+        fields["slots_seen_at"] = timezone.now()
     return fields
 
 

@@ -19,7 +19,8 @@
 - `connect_from_wear(user, result)`: after the Wear popup's
   login, link that bonk.io account with its new tokens (sign_in.py).
 - The token broker (bonk_tokens.py), the only way to get a stored bonk.io
-  token: `active_link(request)`, `usable_bonk_token(link, force_refresh=...)`
+  token: `active_link(request)`, `usable_bonk_token(link, force_refresh=...)`,
+  `remember_bonk_slot(link, slot, code)` (a Wear's code in its slot)
   raising `ReconnectNeeded`, `TokensPaused` or `TokensUnavailable`;
   `forget_wear_token(link)` / `keep_wear_token_again(link)` (Settings);
   `bonk_connection(link)` for display.
@@ -58,6 +59,7 @@ from .bonk_tokens import link_for_account as bonk_link_for_account
 from .bonk_tokens import connection as bonk_connection
 from .bonk_tokens import forget_wear_token, keep_wear_token_again
 from .bonk_tokens import usable_token as usable_bonk_token
+from .bonk_tokens import remember_slot as remember_bonk_slot
 from .sign_in import ProtectedSiteAccount, connect_from_wear, sign_in, site_account_for
 from .used_here import rows as used_here_rows
 
@@ -112,6 +114,7 @@ __all__ = [
     "forget_wear_token",
     "keep_wear_token_again",
     "usable_bonk_token",
+    "remember_bonk_slot",
     "sign_in",
     "site_account_for",
     "ProtectedSiteAccount",
