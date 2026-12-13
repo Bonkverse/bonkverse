@@ -363,3 +363,13 @@ def test_my_skins_names_each_skins_draft(client, maker):
     assert skins["Edited"]["draft_id"] == newer != older  # the newest
     assert skins["Edited"]["unpublished_changes"] is True
     assert skins["Plain"]["draft_id"] is None and skins["Plain"]["unpublished_changes"] is False
+
+
+def test_a_layer_can_have_a_label_kept_with_the_draft():
+    labelled = drafts.clean_data(data(shapes=[{**SHAPE, "label": "  left   eye "}, SHAPE]))
+    assert labelled["shapes"][0]["label"] == "left eye"
+    assert "label" not in labelled["shapes"][1]
+    long = drafts.clean_data(data(shapes=[{**SHAPE, "label": "x" * 80}]))
+    assert len(long["shapes"][0]["label"]) == 40
+    blank = drafts.clean_data(data(shapes=[{**SHAPE, "label": 5}]))
+    assert blank["shapes"][0]["label"] == "5"
