@@ -1,5 +1,7 @@
 """What a skin's owner can change about it: its name and its tags.
 
+Also used by Publish (skins/views/publish.py) for the tags typed on its form.
+
 Owns: the rules for an owner's edit (name length, how many tags and how
 long), and how one flat list of tags maps onto the skin's labels. Does not
 own: who owns a skin (Skin.is_owned_by), the description (no longer shown or
@@ -86,13 +88,22 @@ def edit(skin_id: int, *, name, tags) -> Edited:
     name, tags = clean_name(name), clean_tags(tags)
     with transaction.atomic():
         skin = Skin.objects.select_for_update().get(id=skin_id)
-        labels = dict(skin.labels or {})
-        wanted = {t.lower() for t in tags}
-        kept = set()
-        for field in TAG_FIELDS:
-            labels[field] = [t for t in _as_list(labels.get(field)) if t.lower() in wanted]
-            kept.update(t.lower() for t in labels[field])
-        labels[NEW_TAGS_GO_TO] += [t for t in tags if t.lower() not in kept]
-        skin.name, skin.labels = name, labels
+        skin.name, skin.labels = name, labels_with_tags(skin.labels, tags)
         skin.save(update_fields=["name", "labels"])
     return Edited(name=name, tags=tags_of(skin))
+
+
+def labels_with_tags(labels, tags: list[str]) -> dict:
+    """`labels` changed so its tags are exactly `tags` (already cleaned).
+
+    A kept tag stays in whichever list held it; a new one goes into
+    NEW_TAGS_GO_TO. `style`, `colors` and anything else are left alone.
+    """
+    labels = dict(labels or {})
+    wanted = {t.lower() for t in tags}
+    kept = set()
+    for field in TAG_FIELDS:
+        labels[field] = [t for t in _as_list(labels.get(field)) if t.lower() in wanted]
+        kept.update(t.lower() for t in labels[field])
+    labels[NEW_TAGS_GO_TO] += [t for t in tags if t.lower() not in kept]
+    return labels
