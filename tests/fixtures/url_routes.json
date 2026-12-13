@@ -60,6 +60,10 @@
     "name": "skins:bonk_login_for_wear"
   },
   {
+    "route": "api/bonk/slots/",
+    "name": "skins:bonk_wear_slots"
+  },
+  {
     "route": "api/bot/collection/",
     "name": "bot_api:collect"
   },

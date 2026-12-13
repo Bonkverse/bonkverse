@@ -55,6 +55,8 @@ urlpatterns = [
     path("api/skins/<int:skin_id>/wear/", wear.wear_skin, name="wear_skin"),
     path("api/skins/wear-code/", wear.wear_skin_code, name="wear_skin_code"),
     path("api/bonk/login/", wear.bonk_login_for_wear, name="bonk_login_for_wear"),
+    # What's in each bonk.io avatar slot, for Wear's slot picker
+    path("api/bonk/slots/", wear.wear_slots, name="bonk_wear_slots"),
     path("api/skins/<int:skin_id>/report/", report.report_skin, name="report_skin"),
     # From the skin editor and BonxBot
     path("api/publish-skin/", publish.publish_skin, name="publish_skin"),

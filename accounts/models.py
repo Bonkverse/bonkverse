@@ -213,6 +213,13 @@ class BonkAccountLink(models.Model):
     # The account's active avatar slot (1-5) at its latest login: the slot
     # the player wears in game. Null before RFC-0003 phase 2.
     active_slot = models.PositiveSmallIntegerField(blank=True, null=True)
+    # What's in each of the account's 5 avatar slots (skin codes, slot 1
+    # first; null for a slot that held something unreadable), as of
+    # slots_seen_at: every login and token refresh brings them, and a Wear
+    # puts its code in its slot. Shown when picking a slot to wear in (owner,
+    # 2026-12-13).
+    slot_codes = models.JSONField(blank=True, null=True)
+    slots_seen_at = models.DateTimeField(blank=True, null=True)
 
     # Remember-me (RFC-0003 Part 2): a bonk.io remember-me token, the "Wear
     # token". Kept from every login that brings one (a password login always

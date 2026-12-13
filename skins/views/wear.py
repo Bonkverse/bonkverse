@@ -56,7 +56,13 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_POST
 
+from datetime import timedelta
+
+from django.utils import timezone
+
+from accounts.models import BonkAccountLink
 from core.bonk import AvatarSlot, same_name
+from core.bonk.skin_codes import DEFAULT_SKIN_CODE
 from core.token_crypto import bonk_session
 from core.logs import mark_expected_error
 from core.ratelimits import describe_wait, limit
@@ -68,12 +74,16 @@ from integrations.bonk_api import (
 )
 
 from accounts.services import (
+    ReconnectNeeded,
+    TokensPaused,
+    TokensUnavailable,
     active_link,
     attempt_login,
     bot_check_site_key,
     connect_from_wear,
     login_failure_message,
     sign_in,
+    usable_bonk_token,
 )
 from core.auth_guards import api_login_required
 from players.services import WornSkinSource, forget_user_skin, record_worn_skin
@@ -312,3 +322,63 @@ def wear_skin(request, skin_id: int):
         return error_response
     log_event(request.user, "skin_worn", skin=skin)
     return JsonResponse({"ok": True, "slot": slot.number})
+
+
+# How old the stored slots may be before opening Wear refreshes them with
+# login_auto.php (which doesn't count toward bonk.io's login limit, lab
+# 2026-11-24): a skin changed in game shows within this long.
+SLOTS_FRESH = timedelta(minutes=5)
+
+
+@api_login_required
+@limit("browse", key="user_or_ip")
+def wear_slots(request):
+    """GET /api/bonk/slots/: what's in each avatar slot of the bonk.io
+    account this browser wears on, and which slot is active, for the Wear
+    popup's slot picker (owner, 2026-12-13).
+
+    Stored from the latest login, token refresh or Wear. Older than
+    SLOTS_FRESH and with a Wear token, it's refreshed first; if bonk.io
+    can't be asked right now, the stored slots are sent as they are.
+    `connected` is false when there's no bonk.io account to wear on yet
+    (the popup asks for the password when Wear is pressed).
+    """
+    if request.method != "GET":
+        return JsonResponse({"ok": False, "error": "method"}, status=405)
+    link = active_link(request)
+    if link is None:
+        return JsonResponse({"ok": True, "connected": False, "slots": None, "active_slot": None})
+    seen = link.slots_seen_at
+    stale = seen is None or timezone.now() - seen > SLOTS_FRESH
+    if stale and link.remember_status == BonkAccountLink.REMEMBER_ACTIVE:
+        try:
+            usable_bonk_token(link, force_refresh=True)
+            link.refresh_from_db()
+        except (ReconnectNeeded, TokensPaused, TokensUnavailable):
+            pass  # the stored slots (if any) still help
+        except Exception:
+            logger.exception("could not refresh slots | link=%s", link.pk)
+    codes = (
+        link.slot_codes if isinstance(link.slot_codes, list) and len(link.slot_codes) == 5 else None
+    )
+    return JsonResponse(
+        {
+            "ok": True,
+            "connected": True,
+            "account": link.bonk_player.username,
+            "active_slot": link.active_slot,
+            "slots": (
+                [
+                    {
+                        "number": n,
+                        "skin_code": code if isinstance(code, str) else None,
+                        "default": code == DEFAULT_SKIN_CODE,
+                    }
+                    for n, code in enumerate(codes, start=1)
+                ]
+                if codes
+                else None
+            ),
+            "seen_at": link.slots_seen_at.isoformat() if link.slots_seen_at else None,
+        }
+    )

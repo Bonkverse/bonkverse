@@ -17,7 +17,13 @@ from dataclasses import dataclass
 
 from django.core.cache import cache
 
-from accounts.services import ReconnectNeeded, TokensPaused, TokensUnavailable, usable_bonk_token
+from accounts.services import (
+    ReconnectNeeded,
+    TokensPaused,
+    TokensUnavailable,
+    remember_bonk_slot,
+    usable_bonk_token,
+)
 from core.bonk import AvatarSlot, InvalidSkinCode, SkinCode
 from integrations.bonk_api import BonkAvatarUpdateResult, BonkError, get_client
 from players.services import WornSkinSource, forget_user_skin, record_worn_skin
@@ -134,6 +140,10 @@ def wear(user, link, skin_code: str, slot: AvatarSlot) -> Refusal | None:
     if not result.ok:
         # integrations/bonk_api.py logs bonk.io's refusal code.
         return Refusal(BONK, result=result)
+    try:
+        remember_bonk_slot(link, slot, skin_code)
+    except Exception:
+        logger.exception("could not remember the slot's new skin after a wear")
     if link.active_slot is not None and slot.number == link.active_slot:
         # Only the active slot is what the player wears in game. A failure
         # here must not turn a skin bonk.io applied into an error.
