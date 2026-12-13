@@ -1,0 +1,243 @@
+"""Cloud drafts for the skin editor (skins/drafts.py, skins/views/drafts.py)."""
+
+import json
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from skins import drafts
+from skins.models import SkinDraft, SkinDraftVersion
+from tests.factories import SKIN_CODE, SkinFactory, UserFactory
+
+pytestmark = pytest.mark.django_db
+
+SHAPE = {
+    "id": 13,
+    "x": 1.5,
+    "y": -2,
+    "angle": 0.3,
+    "scale": 0.25,
+    "color": "#FF0000",
+    "flipX": True,
+    "flipY": False,
+    "locked": False,
+    "hidden": True,
+}
+
+
+def data(name="My draft", shapes=None, **extra):
+    return json.dumps(
+        {
+            "v": 1,
+            "name": name,
+            "baseColor": "#448AFF",
+            "shapes": shapes if shapes is not None else [SHAPE],
+            **extra,
+        }
+    )
+
+
+@pytest.fixture
+def maker(client):
+    user = UserFactory(username="Maker")
+    client.force_login(user)
+    return user
+
+
+def create(client, **fields):
+    return client.post("/api/drafts/", {"data": data(), "skin_code": SKIN_CODE, **fields})
+
+
+def save(client, draft_id, rev, **fields):
+    return client.post(
+        f"/api/drafts/{draft_id}/", {"data": data(), "skin_code": SKIN_CODE, "rev": rev, **fields}
+    )
+
+
+# ── What a draft may hold ────────────────────────────────────────────────
+
+
+def test_data_is_rebuilt_field_by_field():
+    raw = json.dumps(
+        {
+            "v": 1,
+            "name": "  A   b ",
+            "baseColor": "#ABCDEF",
+            "extra": "<script>",
+            "shapes": [{**SHAPE, "evil": 1, "locked": "yes"}],
+        }
+    )
+    cleaned = drafts.clean_data(raw)
+    assert cleaned == {
+        "v": 1,
+        "name": "A b",
+        "baseColor": "#abcdef",
+        "shapes": [
+            {
+                "id": 13,
+                "x": 1.5,
+                "y": -2,
+                "angle": 0.3,
+                "scale": 0.25,
+                "flipX": True,
+                "flipY": False,
+                "locked": False,
+                "hidden": True,
+                "color": "#ff0000",
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "nope",
+        "[]",
+        json.dumps({"v": 2, "baseColor": "#000000", "shapes": []}),
+        data(shapes=[{**SHAPE, "id": 116}]),
+        data(shapes=[{**SHAPE, "id": True}]),
+        data(shapes=[{**SHAPE, "x": "1"}]),
+        data(shapes=[{**SHAPE, "scale": None}]),
+        data(shapes=[{**SHAPE, "color": "red"}]),
+        data(shapes=[SHAPE] * 129),
+        json.dumps({"v": 1, "baseColor": "blue", "shapes": []}),
+    ],
+)
+def test_anything_else_is_refused(bad):
+    with pytest.raises(drafts.DraftError):
+        drafts.clean_data(bad)
+
+
+def test_too_big_is_refused():
+    with pytest.raises(drafts.DraftError):
+        drafts.clean_data(data(name="x" * 70000))
+
+
+# ── The endpoints ────────────────────────────────────────────────────────
+
+
+def test_signed_out_gets_the_sign_in_answer(client):
+    assert client.get("/api/drafts/").json() == {"ok": False, "auth": "bonkverse"}
+
+
+def test_create_list_and_read_a_draft(client, maker):
+    created = create(client, name="Fire", published="")
+    assert created.status_code == 201
+    draft_id = created.json()["draft"]["id"]
+
+    listed = client.get("/api/drafts/").json()
+    assert listed["max"] == 50
+    assert [(d["id"], d["name"], d["shapes"], d["rev"]) for d in listed["drafts"]] == [
+        (draft_id, "Fire", 1, 1)
+    ]
+    assert "data" not in listed["drafts"][0]
+
+    full = client.get(f"/api/drafts/{draft_id}/").json()["draft"]
+    assert full["data"]["shapes"][0]["hidden"] is True
+    assert full["skin_code"] == SKIN_CODE
+
+
+def test_bad_code_is_refused(client, maker):
+    assert create(client, skin_code="not a code").status_code == 422
+    assert not SkinDraft.objects.exists()
+
+
+def test_the_50th_draft_is_the_last(client, maker, monkeypatch):
+    monkeypatch.setattr(drafts, "MAX_DRAFTS", 2)
+    assert create(client).status_code == 201
+    assert create(client).status_code == 201
+    third = create(client)
+    assert third.status_code == 409
+    assert third.json()["error"] == "draft_limit"
+
+
+def test_someone_elses_draft_is_not_found(client, maker):
+    theirs = SkinDraft.objects.create(user=UserFactory(username="Other"), name="x", data={})
+    assert client.get(f"/api/drafts/{theirs.id}/").status_code == 404
+    assert save(client, theirs.id, 1).status_code == 404
+    assert client.post(f"/api/drafts/{theirs.id}/delete/").status_code == 404
+    assert client.get(f"/api/drafts/{theirs.id}/versions/").status_code == 404
+    assert SkinDraft.objects.filter(id=theirs.id).exists()
+
+
+def test_saves_count_revs_and_keep_a_version_at_first_then_every_ten_minutes(client, maker):
+    draft_id = create(client).json()["draft"]["id"]
+
+    first = save(client, draft_id, 1, name="v2").json()
+    assert first["draft"]["rev"] == 2
+    assert first["version"] == {"number": 1, "reason": "auto"}
+
+    second = save(client, draft_id, 2).json()
+    assert second["version"] is None  # under ten minutes since the last
+
+    SkinDraft.objects.filter(id=draft_id).update(
+        last_version_at=timezone.now() - timedelta(minutes=11)
+    )
+    assert save(client, draft_id, 3).json()["version"]["number"] == 2
+
+
+def test_save_and_publish_always_keep_a_version(client, maker):
+    draft_id = create(client).json()["draft"]["id"]
+    save(client, draft_id, 1)
+    assert save(client, draft_id, 2, reason="save").json()["version"] == {
+        "number": 2,
+        "reason": "save",
+    }
+    assert save(client, draft_id, 3, reason="publish").json()["version"]["reason"] == "publish"
+    assert save(client, draft_id, 4, reason="other").status_code == 422
+
+
+def test_only_the_newest_versions_are_kept(client, maker, monkeypatch):
+    monkeypatch.setattr(drafts, "KEEP_VERSIONS", 2)
+    draft_id = create(client).json()["draft"]["id"]
+    for rev in range(1, 5):
+        save(client, draft_id, rev, reason="save", name=f"n{rev}")
+    versions = client.get(f"/api/drafts/{draft_id}/versions/").json()["versions"]
+    assert [(v["number"], v["name"]) for v in versions] == [(4, "n4"), (3, "n3")]
+    one = client.get(f"/api/drafts/{draft_id}/versions/3/").json()["version"]
+    assert one["data"]["name"] == "n3"
+    assert client.get(f"/api/drafts/{draft_id}/versions/1/").status_code == 404
+
+
+def test_a_save_from_an_old_copy_is_a_conflict_unless_forced(client, maker):
+    draft_id = create(client).json()["draft"]["id"]
+    save(client, draft_id, 1, name="From the laptop")
+
+    stale = save(client, draft_id, 1, name="From the phone")
+    assert stale.status_code == 409
+    body = stale.json()
+    assert body["error"] == "conflict"
+    assert body["draft"]["name"] == "From the laptop" and body["draft"]["rev"] == 2
+
+    forced = save(client, draft_id, 1, name="From the phone", force="1")
+    assert forced.status_code == 200
+    assert SkinDraft.objects.get(id=draft_id).name == "From the phone"
+
+
+def test_link_to_a_published_skin_only_if_its_yours(client, maker):
+    mine = SkinFactory(creator="Maker", name="Mine")
+    theirs = SkinFactory(creator="Other")
+    draft_id = create(client, published=mine.id).json()["draft"]["id"]
+    assert client.get(f"/api/drafts/{draft_id}/").json()["draft"]["published"] == {
+        "id": mine.id,
+        "name": "Mine",
+    }
+    save(client, draft_id, 1, published=theirs.id)
+    assert SkinDraft.objects.get(id=draft_id).published_skin is None
+
+
+def test_delete_takes_the_versions_too(client, maker):
+    draft_id = create(client).json()["draft"]["id"]
+    save(client, draft_id, 1, reason="save")
+    assert client.post(f"/api/drafts/{draft_id}/delete/").json() == {"ok": True}
+    assert not SkinDraftVersion.objects.exists()
+    assert client.get(f"/api/drafts/{draft_id}/delete/").status_code == 405
+
+
+def test_list_is_newest_first(client, maker):
+    a = create(client, name="A").json()["draft"]["id"]
+    b = create(client, name="B").json()["draft"]["id"]
+    save(client, a, 1)
+    assert [d["id"] for d in client.get("/api/drafts/").json()["drafts"]] == [a, b]

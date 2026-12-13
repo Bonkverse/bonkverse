@@ -124,6 +124,26 @@
     "name": "communities:api_submit_server"
   },
   {
+    "route": "api/drafts/",
+    "name": "skins:api_drafts"
+  },
+  {
+    "route": "api/drafts/<int:draft_id>/",
+    "name": "skins:api_draft"
+  },
+  {
+    "route": "api/drafts/<int:draft_id>/delete/",
+    "name": "skins:api_draft_delete"
+  },
+  {
+    "route": "api/drafts/<int:draft_id>/versions/",
+    "name": "skins:api_draft_versions"
+  },
+  {
+    "route": "api/drafts/<int:draft_id>/versions/<int:number>/",
+    "name": "skins:api_draft_version"
+  },
+  {
     "route": "api/ext/v1/alt/",
     "name": "extension_api:alt"
   },

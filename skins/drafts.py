@@ -1,0 +1,227 @@
+"""Cloud drafts: skins people are working on in the skin editor, saved to
+their account (RFC-0005 phase 2B; owner's decisions 2026-12-12).
+
+Owns: what a draft may hold (`clean_data`, the editor's own format checked
+field by field), the limits (MAX_DRAFTS per account, KEEP_VERSIONS per
+draft), saving with conflict detection (`save`: a save made from an older
+copy, from another tab or device, is refused unless forced), and when a
+version is kept (on Save, on Publish, and automatically every
+AUTO_VERSION_EVERY of editing).
+Used by: skins/views/drafts.py (the editor's JSON endpoints).
+Does not own: who is signed in (the views), skin codes (core/bonk), or
+publishing (views/publish.py).
+
+Only a draft's owner can see or change it; the views answer 404 for anyone
+else's, so ids don't reveal whether a draft exists.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from dataclasses import dataclass
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
+
+from core.bonk import InvalidSkinCode, SkinCode
+from core.bonk.skin_codes import MAX_LAYERS, MAX_SHAPE_ID
+from skins.models import Skin, SkinDraft, SkinDraftVersion
+
+MAX_DRAFTS = 50
+KEEP_VERSIONS = 20
+AUTO_VERSION_EVERY = timedelta(minutes=10)
+MAX_DATA_BYTES = 64 * 1024  # 128 shapes are about 20 KB
+MAX_NAME_LENGTH = 100
+DATA_VERSION = 1  # the editor's draft format (skin-editor src/beta/draft.js)
+
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+_SHAPE_NUMBERS = ("x", "y", "angle", "scale")
+_SHAPE_FLAGS = ("flipX", "flipY", "locked", "hidden")
+
+
+class DraftError(ValueError):
+    """A draft that can't be saved; `code` for the editor, the message for people."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+class Conflict(Exception):
+    """The draft was saved elsewhere since the copy this save started from."""
+
+    def __init__(self, draft: SkinDraft):
+        super().__init__("draft changed elsewhere")
+        self.draft = draft
+
+
+def clean_name(raw) -> str:
+    name = " ".join(str(raw or "").split())[:MAX_NAME_LENGTH]
+    return name or "Untitled Skin"
+
+
+def clean_data(raw: str) -> dict:
+    """The editor's draft (a JSON string) checked and rebuilt field by field.
+
+    Raises DraftError("bad_data") for anything that isn't a draft. Unknown
+    keys are dropped, so nothing else is stored.
+    """
+    if not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_DATA_BYTES:
+        raise DraftError("bad_data", "That draft is too big to save.")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise DraftError("bad_data", "That isn't a skin editor draft.") from None
+    if not isinstance(data, dict) or data.get("v") != DATA_VERSION:
+        raise DraftError("bad_data", "That isn't a skin editor draft.")
+    shapes = data.get("shapes")
+    if not isinstance(shapes, list) or len(shapes) > MAX_LAYERS:
+        raise DraftError("bad_data", f"A draft can have up to {MAX_LAYERS} shapes.")
+    base = data.get("baseColor")
+    if not isinstance(base, str) or not _HEX.match(base):
+        raise DraftError("bad_data", "The base colour isn't a colour.")
+    return {
+        "v": DATA_VERSION,
+        "name": clean_name(data.get("name")),
+        "baseColor": base.lower(),
+        "shapes": [_clean_shape(s) for s in shapes],
+    }
+
+
+def _clean_shape(s) -> dict:
+    bad = DraftError("bad_data", "A shape in the draft isn't a shape.")
+    if not isinstance(s, dict):
+        raise bad
+    shape_id = s.get("id")
+    if type(shape_id) is not int or not 1 <= shape_id <= MAX_SHAPE_ID:
+        raise bad
+    out = {"id": shape_id}
+    for key in _SHAPE_NUMBERS:
+        v = s.get(key)
+        if type(v) not in (int, float) or not math.isfinite(v):
+            raise bad
+        out[key] = v
+    for key in _SHAPE_FLAGS:
+        out[key] = s.get(key) is True
+    color = s.get("color")
+    if not isinstance(color, str) or not _HEX.match(color):
+        raise bad
+    out["color"] = color.lower()
+    return out
+
+
+def clean_code(raw) -> str:
+    """The code the draft would publish as ("" if none); must be a real skin."""
+    code = str(raw or "").strip()
+    if not code:
+        return ""
+    try:
+        SkinCode(code).parse()
+    except (InvalidSkinCode, ValueError):
+        raise DraftError("bad_code", "That isn't a bonk.io skin code.") from None
+    return code
+
+
+def own_skin(user, skin_id) -> Skin | None:
+    """The user's own published skin with this id, or None."""
+    try:
+        skin = Skin.objects.get(id=int(skin_id))
+    except (TypeError, ValueError, Skin.DoesNotExist):
+        return None
+    return skin if skin.is_owned_by(user) else None
+
+
+@dataclass(frozen=True)
+class Saved:
+    draft: SkinDraft
+    version: SkinDraftVersion | None  # the version kept by this save, if any
+
+
+def create(user, *, data: dict, code: str, published: Skin | None = None) -> SkinDraft:
+    """A new draft; DraftError("draft_limit") past MAX_DRAFTS."""
+    with transaction.atomic():
+        # Locks the account's drafts so two creates can't both pass the count.
+        count = len(SkinDraft.objects.select_for_update().filter(user=user).values_list("id"))
+        if count >= MAX_DRAFTS:
+            raise DraftError(
+                "draft_limit",
+                f"You have {MAX_DRAFTS} drafts. Delete some on the start screen to save new ones.",
+            )
+        return SkinDraft.objects.create(
+            user=user,
+            name=data["name"],
+            data=data,
+            skin_code=code,
+            published_skin=published,
+        )
+
+
+def save(
+    draft_id: int,
+    user,
+    *,
+    rev: int | None,
+    data: dict,
+    code: str,
+    published: Skin | None,
+    reason: str | None = None,
+    force: bool = False,
+) -> Saved:
+    """Save over a draft. `rev` is the draft's rev the editor last saw: a
+    different one means it was saved elsewhere since, and Conflict is raised
+    (with the stored draft) unless `force`. `reason` "save" or "publish" keeps
+    a version; otherwise one is kept if the last was AUTO_VERSION_EVERY ago.
+
+    Raises SkinDraft.DoesNotExist for a draft that isn't the user's.
+    """
+    with transaction.atomic():
+        draft = SkinDraft.objects.select_for_update().get(id=draft_id, user=user)
+        if not force and rev != draft.rev:
+            raise Conflict(draft)
+        draft.name, draft.data, draft.skin_code = data["name"], data, code
+        draft.published_skin = published
+        draft.rev += 1
+        now = timezone.now()
+        due = draft.last_version_at is None or now - draft.last_version_at >= AUTO_VERSION_EVERY
+        version = None
+        if reason in (SkinDraftVersion.Reason.SAVE, SkinDraftVersion.Reason.PUBLISH) or due:
+            version = _keep_version(draft, reason or SkinDraftVersion.Reason.AUTO)
+            draft.last_version_at = now
+        draft.save()
+    return Saved(draft=draft, version=version)
+
+
+def _keep_version(draft: SkinDraft, reason: str) -> SkinDraftVersion:
+    latest = draft.versions.order_by("-number").first()
+    version = SkinDraftVersion.objects.create(
+        draft=draft,
+        number=(latest.number + 1) if latest else 1,
+        reason=reason,
+        name=draft.name,
+        data=draft.data,
+        skin_code=draft.skin_code,
+    )
+    stale = list(draft.versions.order_by("-number").values_list("id", flat=True)[KEEP_VERSIONS:])
+    SkinDraftVersion.objects.filter(id__in=stale).delete()
+    return version
+
+
+def summary(draft: SkinDraft) -> dict:
+    """A draft for lists (no data): what the start screen and My skins show."""
+    published = draft.published_skin
+    return {
+        "id": draft.id,
+        "name": draft.name,
+        "rev": draft.rev,
+        "skin_code": draft.skin_code,
+        "shapes": len(draft.data.get("shapes", [])),
+        "updated_at": draft.updated_at.isoformat(),
+        "published": {"id": published.id, "name": published.name} if published else None,
+    }
+
+
+def full(draft: SkinDraft) -> dict:
+    return {**summary(draft), "data": draft.data}

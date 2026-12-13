@@ -192,6 +192,66 @@ class SkinVersion(models.Model):
         return f"{self.skin_id} v{self.number}: {self.name}"
 
 
+class SkinDraft(models.Model):
+    """A skin someone is working on in the skin editor, saved to their account
+    (RFC-0005 phase 2B). Only its owner sees it. Rules: skins/drafts.py.
+
+    `data` is the editor's own form (name, base colour, every shape with its
+    hidden/locked flags); `skin_code` is what it would publish as (hidden
+    shapes left out), used for thumbnails. `rev` goes up on every save, so a
+    save made from an older copy (another tab or device) is caught.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="skin_drafts"
+    )
+    name = models.CharField(max_length=100)
+    data = models.JSONField()
+    skin_code = models.TextField(blank=True, default="")
+    # The published skin this draft publishes over (its owner's own skin).
+    published_skin = models.ForeignKey(
+        "skins.Skin", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    rev = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    last_version_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        indexes = [models.Index(fields=["user", "-updated_at"], name="skin_draft_user_recent")]
+
+    def __str__(self):
+        return f"draft {self.id} of {self.user_id}: {self.name}"
+
+
+class SkinDraftVersion(models.Model):
+    """A saved point in a draft's history that its owner can go back to:
+    kept every few minutes of editing, on Save and on Publish."""
+
+    class Reason(models.TextChoices):
+        AUTO = "auto"
+        SAVE = "save"
+        PUBLISH = "publish"
+
+    draft = models.ForeignKey(SkinDraft, on_delete=models.CASCADE, related_name="versions")
+    number = models.PositiveIntegerField()
+    reason = models.CharField(max_length=10, choices=Reason.choices)
+    name = models.CharField(max_length=100)
+    data = models.JSONField()
+    skin_code = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-number"]
+        constraints = [
+            models.UniqueConstraint(fields=["draft", "number"], name="skin_draft_version_unique")
+        ]
+
+    def __str__(self):
+        return f"draft {self.draft_id} v{self.number} ({self.reason})"
+
+
 # Old migrations (0016) import the validator by this path; keep it.
 validate_username = validate_bonk_username
 
