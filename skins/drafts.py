@@ -46,6 +46,7 @@ KEEP_VERSIONS = 100
 AUTO_MIN_GAP = timedelta(minutes=2)
 AUTO_VERSION_EVERY = timedelta(minutes=10)
 MAX_LABEL_LENGTH = 60
+MAX_LAYER_LABEL = 40
 MAX_DATA_BYTES = 64 * 1024  # 128 shapes are about 20 KB
 MAX_NAME_LENGTH = 100
 DATA_VERSION = 1  # the editor's draft format (skin-editor src/beta/draft.js)
@@ -123,6 +124,11 @@ def _clean_shape(s) -> dict:
     if not isinstance(color, str) or not _HEX.match(color):
         raise bad
     out["color"] = color.lower()
+    # A layer's own name ("left eye"), given in the editor (owner,
+    # 2026-12-13; Karol #16). Kept with the draft, never in the skin code.
+    label = " ".join(str(s.get("label") or "").split())[:MAX_LAYER_LABEL]
+    if label:
+        out["label"] = label
     return out
 
 
