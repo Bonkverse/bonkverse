@@ -64,7 +64,7 @@ def test_wears_on_the_main_by_default(client, alice, skin, mocked_http):
     reply = _equip(client, skin.pk)
 
     assert reply.status_code == 200
-    assert reply.json()["data"] == {"account": "AliceMain", "slot": 2, "skin_id": skin.pk}
+    assert reply.json()["data"] == {"account": "AliceMain", "slot": 2, "skin_id": skin.pk, "adjusted": None}
     sent = _sent(mocked_http.calls[-1])
     assert sent["token"] == "main-token" and sent["newavatarslot"] == "2"
     assert sent["newavatar"] == skin.skin_code

@@ -18,6 +18,8 @@ mode:
   favorite  the visitor's favorites: a gold star with the count
 
 The skin needs fav_count_val and is_favorited (skins.selectors.decorate_skins_for_user).
+A skin that can't be worn gets a pill: "Over 16 shapes" or "Can't be worn"
+(skin.wear_status).
 Behavior: static/core/js/bv-cards.js (zoom, favorites, Wear); the ⋯ menu opens
 with static/ui/ui.js; the page's own script handles Edit and Delete.
 {% endcomment %}
@@ -88,6 +90,12 @@ with static/ui/ui.js; the page's own script handles Edit and Delete.
 
   <div class="bv-skin-card__body">
     {% if new_skin_id and skin.id == new_skin_id %}<span class="bv-pill bv-pill--accent">Just uploaded</span>{% endif %}
+    {# Can't be worn in bonk.io (Skin.wear_status, RFC-0005 2D). #}
+    {% if skin.wear_status == 'too_many' %}
+      <span class="bv-pill" title="bonk.io shows only the base color past 16 shapes, so this can't be worn."><i data-lucide="triangle-alert" aria-hidden="true"></i> Over 16 shapes</span>
+    {% elif skin.wear_status == 'broken' %}
+      <span class="bv-pill" title="A shape has a value that isn't a number, so this can't be worn."><i data-lucide="triangle-alert" aria-hidden="true"></i> Can't be worn</span>
+    {% endif %}
     <h3 class="bv-skin-card__title">{{ skin.name }}</h3>
     {% if skin.creator %}
       <p class="bv-creator">by {% if creator_url %}<a href="{{ creator_url }}">{{ skin.creator }}</a>{% else %}{{ skin.creator }}{% endif %}</p>

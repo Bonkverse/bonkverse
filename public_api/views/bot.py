@@ -52,7 +52,7 @@ from accounts.services import (
     site_account_for,
     switch_discord_account,
 )
-from core.bonk import AvatarSlot, BonkUsername, InvalidUsername
+from core.bonk import AvatarSlot, WearStatus, BonkUsername, InvalidUsername
 from core.bot_auth import bot_authorized
 from core.ratelimits import hit, limit
 from integrations.map_decoder import DecodeError, decode_map_configured
@@ -105,6 +105,12 @@ def skin_data(request, skin) -> dict:
         "downvotes": skin.downvotes,
         "favorites": getattr(skin, "fav_count", 0),
         "created_at": skin.created_at.isoformat(),
+        # Whether bonk.io wears it (RFC-0005 2D): "ok", "adjusted" (worn,
+        # with a shape bonk.io adjusts), "too_many" (over 16 shapes) or
+        # "broken"; null if not known yet.
+        "shapes": skin.layer_count,
+        "wear_status": skin.wear_status,
+        "wearable": skin.wear_status in WearStatus.CAN_WEAR if skin.wear_status else None,
     }
 
 
@@ -440,4 +446,12 @@ def discord_equip(request, discord_user_id):
         log_event(account, "skin_worn", skin=skin, source="discord")
     except Exception:  # bonk.io applied it: never answer an error for that
         logger.exception("could not log a Discord wear")
-    return ok({"account": account.username, "slot": slot.number, "skin_id": skin.pk})
+    return ok(
+        {
+            "account": account.username,
+            "slot": slot.number,
+            "skin_id": skin.pk,
+            # bonk.io adjusts a shape (too big, small or far out): a sentence; else null.
+            "adjusted": wearing.adjusted_note(skin.skin_code),
+        }
+    )

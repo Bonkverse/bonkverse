@@ -24,7 +24,7 @@ from accounts.services import (
     remember_bonk_slot,
     usable_bonk_token,
 )
-from core.bonk import AvatarSlot, InvalidSkinCode, SkinCode
+from core.bonk import AvatarSlot, InvalidSkinCode, SkinCode, WearStatus
 from integrations.bonk_api import BonkAvatarUpdateResult, BonkError, get_client
 from players.services import WornSkinSource, forget_user_skin, record_worn_skin
 
@@ -97,15 +97,45 @@ def _token(link, *, force_refresh=False) -> tuple[str | None, Refusal | None]:
 
 
 def wear_refusal_reason(skin_code: str) -> str | None:
-    """Why this code can't be worn, as a sentence; None if it can."""
+    """Why this code can't be worn, as a sentence; None if it can.
+
+    Over 16 shapes, or a value that isn't a number, can't be worn. A shape
+    bonk.io would adjust (too big, too small, too far out) can be, with a
+    warning (owner, 2026-12-13; adjusted_note)."""
     try:
-        problems = SkinCode(skin_code).parse().wear_problems()
+        check = SkinCode(skin_code).parse().wear_check()
     except (InvalidSkinCode, ValueError):
         return "This isn't a bonk.io skin code."
-    if not problems:
+    if check.status == WearStatus.TOO_MANY:
+        return (
+            f"This skin can't be worn: it has {check.layers} shapes, over bonk.io's 16 "
+            "(past 16, bonk.io shows other players only the base color)."
+        )
+    if check.status == WearStatus.BROKEN:
+        return "This skin can't be worn: one of its shapes has a value that isn't a number."
+    return None
+
+
+def adjusted_note(skin_code: str) -> str | None:
+    """For a skin bonk.io wears with changes: which shapes it adjusts, as a
+    sentence; None otherwise."""
+    try:
+        check = SkinCode(skin_code).parse().wear_check()
+    except (InvalidSkinCode, ValueError):
         return None
-    more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
-    return f"This skin can't be worn: {problems[0]}{more}."
+    return describe_adjusted(check)
+
+
+def describe_adjusted(check) -> str | None:
+    """The warning for a WearStatus.ADJUSTED skin, or None."""
+    if check is None or check.status != WearStatus.ADJUSTED:
+        return None
+    n = len(check.adjusted)
+    which = f"shape {check.adjusted[0]}" if n == 1 else f"{n} shapes"
+    return (
+        f"bonk.io adjusts {which} (too big, too small or too far out), "
+        "so it may not look exactly as shown."
+    )
 
 
 def wear(user, link, skin_code: str, slot: AvatarSlot) -> Refusal | None:
@@ -116,9 +146,10 @@ def wear(user, link, skin_code: str, slot: AvatarSlot) -> Refusal | None:
     before its expiry ("token"), it's refreshed once and the wear tried
     again; never more.
 
-    A code bonk.io would change (a value it resets) or show other players
-    only as the base color (17+ shapes) is refused before anything is sent,
-    with no override (owner, 2026-12-12; ParsedSkin.wear_problems).
+    A code bonk.io would show other players only as the base color (17+
+    shapes), or with a value that isn't a number, is refused before anything
+    is sent. One with a shape bonk.io adjusts is worn (owner, 2026-12-13;
+    it was refused before), and the caller warns with adjusted_note.
 
     Returns None when bonk.io applied it, else why not.
     """

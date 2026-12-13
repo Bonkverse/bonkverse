@@ -1,6 +1,9 @@
 from urllib.parse import quote
 
 from django.shortcuts import render, get_object_or_404
+
+from core.bonk import WearStatus
+from skins.wearing import describe_adjusted
 from core.ratelimits import limit
 from skins.models import Skin
 from skins.selectors import vote_state
@@ -8,6 +11,27 @@ from django.conf import settings
 
 
 REMIXES_SHOWN = 12
+
+
+def wear_note_for(skin) -> dict | None:
+    """The skin page's line about wearing it: {"kind": "no"|"adjusted",
+    "text"}, or None when bonk.io wears it as made (or it isn't a skin)."""
+    check = skin.wear_check
+    if check is None:
+        return None
+    if check.status == WearStatus.TOO_MANY:
+        return {
+            "kind": "no",
+            "text": f"Can't be worn in bonk.io (over 16 shapes: it has {check.layers}).",
+        }
+    if check.status == WearStatus.BROKEN:
+        return {
+            "kind": "no",
+            "text": "Can't be worn in bonk.io (a shape has a value that isn't a number).",
+        }
+    if check.status == WearStatus.ADJUSTED:
+        return {"kind": "adjusted", "text": "Can be worn, but " + describe_adjusted(check)}
+    return None
 
 
 @limit("browse")
@@ -27,6 +51,8 @@ def skin_detail(request, skin_id):
         if skin.skin_code
         else None
     )
+    # What bonk.io does with it when worn (RFC-0005 2D, owner 2026-12-13).
+    wear_note = wear_note_for(skin)
     # Remixes published from this skin in the editor, newest first.
     remixes = list(skin.remixes.order_by("-created_at")[: REMIXES_SHOWN + 1])
     png_path = f"{settings.MEDIA_URL}skins/{skin.id}.png"
@@ -68,6 +94,7 @@ def skin_detail(request, skin_id):
             "og": og,
             "editor_url": editor_url,
             "beta_url": beta_url,
+            "wear_note": wear_note,
             "remixes": remixes[:REMIXES_SHOWN],
             "more_remixes": len(remixes) > REMIXES_SHOWN,
             "share_url": share_url,

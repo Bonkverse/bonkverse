@@ -5,10 +5,10 @@
 (function () {
   "use strict";
 
-  // Changing "Search By" or "Sort By" searches again.
+  // Changing "Search By", "Sort By" or "Wearable only" searches again.
   const searchForm = document.getElementById("searchForm");
-  document.querySelectorAll(".site-search-filters select").forEach((select) => {
-    select.addEventListener("change", () => searchForm.submit());
+  document.querySelectorAll(".site-search-filters select, .site-search-filters input").forEach((control) => {
+    control.addEventListener("change", () => searchForm.submit());
   });
 
   // Keep the visitor's timezone offset in the URL (the "uploaded today" count uses it).

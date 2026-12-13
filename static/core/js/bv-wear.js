@@ -26,6 +26,7 @@
   "use strict";
 
   var APPLIED = "Applied to your active slot.";
+  function capital(text) { return text.charAt(0).toUpperCase() + text.slice(1); }
   var FAILED = "Failed to apply skin.";
   var STILL_REFUSED = "bonk.io still didn't accept the login. Please try again in a minute.";
   var IN_PROGRESS = "Still applying your last skin. Give it a second.";
@@ -216,7 +217,12 @@
       return;
     }
 
-    if (res.ok && res.json.ok) { report(APPLIED, "success"); return; }
+    if (res.ok && res.json.ok) {
+      // Worn, but bonk.io adjusts a shape that's too big, small or far out.
+      if (res.json.adjusted) { report("Applied to your active slot. " + capital(res.json.adjusted), "warning"); return; }
+      report(APPLIED, "success");
+      return;
+    }
     if (window.BVApi.needsSiteLogin(res)) { window.BVApi.goToLogin(); return; }
 
     if (res.status === 401 && res.json.auth === "bonk") {
