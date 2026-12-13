@@ -561,6 +561,9 @@ RATE_LIMITS = {
         "wear": "6/m",
         "vote": "500/h",  # upvotes, downvotes, favorites
         "upload": "10/m",  # skin uploads (fetch + render)
+        # The skin editor's cloud drafts (/api/drafts/), per account: it saves
+        # a few seconds after each change while someone edits (RFC-0005 2B).
+        "drafts": "120/m",
         "login": "15/h",  # bonk.io login attempts (POST only)
         "submit": "7/h",  # Discord server submissions
         # Skin images and SVGs served from /media/. A search page shows 50

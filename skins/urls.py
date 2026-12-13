@@ -9,6 +9,7 @@ from skins.views import (
     api_index,
     bot_skins,
     browse,
+    drafts,
     matchmaking,
     media,
     moderation,
@@ -57,6 +58,16 @@ urlpatterns = [
     # From the skin editor and BonxBot
     path("api/publish-skin/", publish.publish_skin, name="publish_skin"),
     path("api/bot/skins/", bot_skins.submit_skin, name="api_bot_submit_skin"),
+    # The skin editor's cloud drafts (RFC-0005 2B)
+    path("api/drafts/", drafts.draft_list, name="api_drafts"),
+    path("api/drafts/<int:draft_id>/", drafts.draft_detail, name="api_draft"),
+    path("api/drafts/<int:draft_id>/delete/", drafts.draft_delete, name="api_draft_delete"),
+    path("api/drafts/<int:draft_id>/versions/", drafts.draft_versions, name="api_draft_versions"),
+    path(
+        "api/drafts/<int:draft_id>/versions/<int:number>/",
+        drafts.draft_version,
+        name="api_draft_version",
+    ),
     # Matchmaking ("coming soon" page and the BonkBot pass-through)
     path("matchmaking/", matchmaking.matchmaking_page, name="matchmaking"),
     path("api/join-matchmaking/", matchmaking.join_matchmaking),

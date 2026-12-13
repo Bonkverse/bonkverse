@@ -24,6 +24,7 @@ in `settings.RATE_LIMITS`; each can be overridden with `RATE_LIMIT_<TIER>`:
 | `write` | 30/m | Editing/deleting own skins, matchmaking, re-render |
 | `vote` | 500/h | Upvote, downvote, favorite |
 | `upload` | 10/m | Skin uploads |
+| `drafts` | 120/m | The skin editor's cloud drafts (`/api/drafts/`), per account: it saves a few seconds after each change |
 | `login` | 15/h, POST only | bonk.io login attempts |
 | `submit` | 7/h | Discord server submissions |
 | `api` / `api_partner` | 60/m / 300/m, **per API key** | Public API reads (`/api/v1/`), [public-api.md](../architecture/public-api.md) |
