@@ -96,19 +96,25 @@ class WearStatus:
       only the base color, so it can't be worn.
     - BROKEN: a shape's number isn't a number (NaN or infinity); can't be
       worn.
+    - DAMAGED: a stored code that can't be read at all (cut short, scrambled,
+      or a shape bonk.io doesn't have). Never from wear_check(); the site
+      stores it for such skins (skins.models.wear_fields).
     """
 
     WEARABLE = "ok"
     ADJUSTED = "adjusted"
     TOO_MANY = "too_many"
     BROKEN = "broken"
+    DAMAGED = "damaged"
     CHOICES = [
         (WEARABLE, "Wearable"),
         (ADJUSTED, "Wearable, adjusted by bonk.io"),
         (TOO_MANY, "Over 16 shapes"),
         (BROKEN, "Broken values"),
+        (DAMAGED, "Code can't be read"),
     ]
     CAN_WEAR = (WEARABLE, ADJUSTED)
+    CANT_WEAR = (TOO_MANY, BROKEN, DAMAGED)
 
 
 @dataclass(frozen=True)

@@ -93,8 +93,8 @@ with static/ui/ui.js; the page's own script handles Edit and Delete.
     {# Can't be worn in bonk.io (Skin.wear_status, RFC-0005 2D). #}
     {% if skin.wear_status == 'too_many' %}
       <span class="bv-pill" title="bonk.io shows only the base color past 16 shapes, so this can't be worn."><i data-lucide="triangle-alert" aria-hidden="true"></i> Over 16 shapes</span>
-    {% elif skin.wear_status == 'broken' %}
-      <span class="bv-pill" title="A shape has a value that isn't a number, so this can't be worn."><i data-lucide="triangle-alert" aria-hidden="true"></i> Can't be worn</span>
+    {% elif skin.wear_status == 'broken' or skin.wear_status == 'damaged' %}
+      <span class="bv-pill" title="{% if skin.wear_status == 'damaged' %}Its code is damaged{% else %}A shape has a value that isn't a number{% endif %}, so this can't be worn."><i data-lucide="triangle-alert" aria-hidden="true"></i> Can't be worn</span>
     {% endif %}
     <h3 class="bv-skin-card__title">{{ skin.name }}</h3>
     {% if skin.creator %}
@@ -102,7 +102,10 @@ with static/ui/ui.js; the page's own script handles Edit and Delete.
     {% endif %}
     <div class="bv-skin-card__footer">
       <a class="bv-details-link" href="{% url 'skins:skin_detail' skin.id %}">Skin details <span aria-hidden="true">›</span></a>
-      {% if user.is_authenticated %}
+      {% if skin.cant_wear %}
+        {# bonk.io can't wear it (the pill above says why): no point signing in. #}
+        <button class="bv-btn bv-btn--primary bv-wear" type="button" disabled title="This skin can't be worn in bonk.io">Wear</button>
+      {% elif user.is_authenticated %}
         <button class="bv-btn bv-btn--primary bv-wear wear-card-action" type="button">Wear</button>
       {% else %}
         <a class="bv-btn bv-btn--primary bv-wear" href="{% url 'accounts:login' %}?next={{ request.get_full_path|urlencode }}">Log in to wear</a>
