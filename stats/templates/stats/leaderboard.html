@@ -25,18 +25,23 @@ narrowed by period chips. The board's partial draws its rows.
 
   {% include 'stats/_tabs.html' %}
 
-  <nav class="bv-chips site-top__periods" aria-label="Uploaded">
-    {% for p in periods %}
-      <a class="bv-chip" href="?period={{ p.value }}"{% if p.current %} aria-current="page"{% endif %}>{{ p.label }}</a>
-    {% endfor %}
-  </nav>
+  {# Period chips, then Filters (skins/filters.py); switching either keeps the other. #}
+  <div class="site-browse-bar">
+    <nav class="bv-chips site-top__periods" aria-label="Uploaded">
+      {% for p in periods %}
+        <a class="bv-chip" href="?period={{ p.value }}{% if filter_qs %}&amp;{{ filter_qs }}{% endif %}"{% if p.current %} aria-current="page"{% endif %}>{{ p.label }}</a>
+      {% endfor %}
+    </nav>
+    {% include 'skins/partials/_filters.html' with standalone=True %}
+  </div>
+  {% include 'skins/partials/_filter_chips.html' %}
 
   {% if rows %}
     {% include board.partial %}
   {% else %}
     <div class="bv-empty">
       <h2 class="bv-empty__title">No skins here yet</h2>
-      <p>Nothing uploaded in that time has any {{ board.column }} yet.</p>
+      <p>{% if filters %}No skins with {{ board.column }} match these filters. Try removing one.{% else %}Nothing uploaded in that time has any {{ board.column }} yet.{% endif %}</p>
       <a class="bv-btn" href="?period=all">See all time</a>
     </div>
   {% endif %}

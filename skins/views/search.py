@@ -9,7 +9,6 @@ indexes are declared on Skin.Meta (skins/models.py).
 import logging
 import random
 from datetime import timedelta
-from urllib.parse import urlencode
 
 from django.conf import settings
 from django.core.paginator import Paginator
@@ -18,9 +17,9 @@ from django.db.models import Max, Min
 from django.shortcuts import render
 from django.utils import timezone
 
-from core.bonk import WearStatus
 from core.db import time_limited_queries
 from core.ratelimits import limit
+from skins.filters import SkinFilters, filter_context
 from skins.models import Skin
 from skins.querysets import MIN_NAME_SIMILARITY
 from skins.selectors import decorate_skins_for_user
@@ -59,12 +58,15 @@ def search_skins(request):
     sort = request.GET.get("sort", "relevance")
     page_number = request.GET.get("page", 1)
 
-    skins = Skin.objects.search(query, mode) if query else _random_sample(PER_PAGE)
-    # "Wearable only": leave out skins bonk.io won't wear (over 16 shapes,
-    # broken values). Skins it adjusts still count (RFC-0005 2D).
-    wearable = request.GET.get("wearable") == "1"
-    if wearable:
-        skins = skins.filter(wear_status__in=WearStatus.CAN_WEAR)
+    # Filters (skins/filters.py): can be worn, colour, style, uploaded.
+    filters = SkinFilters.from_request(request)
+    if query:
+        skins = Skin.objects.search(query, mode)
+    elif filters:
+        skins = Skin.objects.all()  # filters alone: every skin they match
+    else:
+        skins = _random_sample(PER_PAGE)
+    skins = filters.apply(skins)
 
     # ── Sorting ───────────────────────────────────────────────────
     if sort == "newest":
@@ -77,6 +79,8 @@ def search_skins(request):
         skins = skins.order_by("-rank", "-similarity", "name")
     elif query:
         skins = skins.order_by("name")
+    elif filters:
+        skins = skins.order_by("-created_at")  # no query: newest first
     else:
         skins = skins.order_by("?")  # shuffle the sample (at most PER_PAGE rows)
 
@@ -120,19 +124,14 @@ def search_skins(request):
     # ── Pagination querystring ─────────────────────────────────────
     # Preserves q/mode/sort/tz_offset across page links so navigating
     # to page 2 doesn't silently reset the user's search or filters.
-    base_qs = urlencode(
-        {
-            k: v
-            for k, v in {
-                "q": query,
-                "mode": mode if query else None,  # mode/sort are only meaningful with a query
-                "sort": sort,
-                "tz_offset": request.GET.get("tz_offset"),
-                "wearable": "1" if wearable else None,
-            }.items()
-            if v
-        }
-    )
+    # mode/sort are only meaningful with a query.
+    others = [
+        ("q", query),
+        ("mode", mode if query else None),
+        ("sort", sort if query else None),
+        ("tz_offset", request.GET.get("tz_offset")),
+    ]
+    base_qs = filters.querystring(others)
 
     return render(
         request,
@@ -148,7 +147,7 @@ def search_skins(request):
             "base_qs": base_qs,
             "elided_range": elided_page_range(page_obj),
             "search_error": search_error,
-            "wearable": wearable,
+            **filter_context(filters, others),
             # The skin just uploaded (upload's redirect): the page's highlight.
             "new_skin_id": _new_skin_id(request),
         },

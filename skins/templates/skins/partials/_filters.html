@@ -1,0 +1,37 @@
+{% comment %}
+The Filters button and its panel (skins/filters.py; owner, 2026-12-13).
+Context: filter_context() — filters, filter_panel, filter_clear_url,
+filter_keep. With standalone=True it's its own GET form carrying the page's
+other choices (filter_keep); without, it sits inside the page's form (Search).
+The panel opens with ui.js's dropdown (data-bv-toggle): Escape or a click
+outside closes it. Nothing applies until "Show skins".
+{% endcomment %}
+{% if standalone %}<form class="site-filters-form" method="GET">{% for key, value in filter_keep %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endif %}
+<div class="bv-dropdown site-filters">
+  <button class="bv-btn site-filters__button" type="button" aria-expanded="false" aria-controls="skin-filters" data-bv-toggle>
+    <i data-lucide="sliders-horizontal" aria-hidden="true"></i>
+    <span>Filters</span>{% if filters.count %}<span class="site-filters__count" aria-label="{{ filters.count }} on">{{ filters.count }}</span>{% endif %}
+  </button>
+  <div class="bv-menu site-filters__panel" id="skin-filters" role="group" aria-label="Filters" hidden>
+    <div class="site-filters__groups">
+      {% for group in filter_panel %}
+        <fieldset class="site-filters__group site-filters__group--{{ group.key }}">
+          <legend class="bv-label">{{ group.title }}</legend>
+          <div class="site-filters__options">
+            {% for option in group.options %}
+              <label class="bv-check">
+                <input type="{% if group.kind == 'radio' %}radio{% else %}checkbox{% endif %}" name="{{ group.key }}" value="{{ option.value }}"{% if option.on %} checked{% endif %}>
+                <span>{{ option.label }}</span>
+              </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+      {% endfor %}
+    </div>
+    <div class="site-filters__actions">
+      <a class="bv-btn" href="{{ filter_clear_url }}">Clear all</a>
+      <button class="bv-btn bv-btn--primary" type="submit">Show skins</button>
+    </div>
+  </div>
+</div>
+{% if standalone %}</form>{% endif %}

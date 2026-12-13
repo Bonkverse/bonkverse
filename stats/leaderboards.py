@@ -33,7 +33,8 @@ PERIODS = {
 class Leaderboard:
     tab: str  # label in the tab bar
     column: str  # what the number counts, e.g. "upvotes"
-    rows: Callable[[int, str], Iterable]  # the top N rows for a period, best first
+    # The top N rows for a period and filters (skins.filters.SkinFilters), best first.
+    rows: Callable[..., Iterable]
     partial: str = "stats/_skin_rows.html"  # draws the rows
 
 
@@ -42,12 +43,12 @@ LEADERBOARDS = {
     "upvoted": Leaderboard(
         tab="Most upvoted",
         column="upvotes",
-        rows=lambda n, period: top_skins("upvotes", n, period),
+        rows=lambda n, period, filters=None: top_skins("upvotes", n, period, filters),
     ),
     "favorited": Leaderboard(
         tab="Most favorited",
         column="favorites",
-        rows=lambda n, period: top_skins("favorites", n, period),
+        rows=lambda n, period, filters=None: top_skins("favorites", n, period, filters),
     ),
 }
 

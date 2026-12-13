@@ -5,9 +5,10 @@
 (function () {
   "use strict";
 
-  // Changing "Search By", "Sort By" or "Wearable only" searches again.
+  // Changing "Search By" or "Sort By" searches again. The Filters panel
+  // waits for its "Show skins" button (skins/partials/_filters.html).
   const searchForm = document.getElementById("searchForm");
-  document.querySelectorAll(".site-search-filters select, .site-search-filters input").forEach((control) => {
+  document.querySelectorAll(".site-search-filters > .bv-field select").forEach((control) => {
     control.addEventListener("change", () => searchForm.submit());
   });
 

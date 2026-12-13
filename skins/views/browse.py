@@ -10,6 +10,7 @@ from django.shortcuts import render
 from core.pagination import elided_page_range
 from core.periods import PERIODS
 from core.ratelimits import limit
+from skins.filters import SkinFilters, filter_context
 from skins.categories import CATEGORIES, browsable_skins, category_tiles, keyword_q, sorted_skins
 from skins.selectors import decorate_skins_for_user
 
@@ -26,8 +27,11 @@ def category_detail(request, slug):
     if not meta:
         raise Http404("Unknown category")
 
-    qs = browsable_skins().filter(keyword_q(meta["keywords"]))
+    # A category is one style already: its filters are the other three.
+    filters = SkinFilters.from_request(request, groups=("wearable", "colour", "uploaded"))
+    qs = filters.apply(browsable_skins().filter(keyword_q(meta["keywords"])))
     qs, sort = sorted_skins(qs, request.GET.get("sort", "favorites"))
+    others = [("sort", sort)]
 
     page_obj = Paginator(qs, 60).get_page(request.GET.get("page", 1))
     return render(
@@ -40,8 +44,9 @@ def category_detail(request, slug):
             "blurb": meta["blurb"],
             "sort": sort,
             "slug": slug,
-            "base_qs": f"sort={sort}",
+            "base_qs": filters.querystring(others),
             "elided_range": elided_page_range(page_obj),
+            **filter_context(filters, others),
         },
     )
 
@@ -51,7 +56,10 @@ def new_releases(request):
     period = request.GET.get("period", "all")
     if period not in PERIODS:
         period = "all"
-    qs = browsable_skins().created_in(period).order_by("-created_at")
+    # The period chips already say when: the filters are the other three.
+    filters = SkinFilters.from_request(request, groups=("wearable", "colour", "style"))
+    qs = filters.apply(browsable_skins().created_in(period)).order_by("-created_at")
+    others = [("period", period)]
 
     page_obj = Paginator(qs, 60).get_page(request.GET.get("page", 1))
     return render(
@@ -63,7 +71,8 @@ def new_releases(request):
             "heading": "New Releases",
             "blurb": "Fresh uploads, newest first.",
             "period": period,
-            "base_qs": f"period={period}",
+            "base_qs": filters.querystring(others),
             "elided_range": elided_page_range(page_obj),
+            **filter_context(filters, others),
         },
     )
