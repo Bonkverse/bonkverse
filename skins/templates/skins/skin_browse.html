@@ -16,20 +16,25 @@
     </div>
   </div>
 
-  {% if slug %}
-    <nav class="bv-chips site-browse-controls" aria-label="Sort">
-      <a class="bv-chip" href="?sort=favorites"{% if sort == 'favorites' %} aria-current="page"{% endif %}>Most favorited</a>
-      <a class="bv-chip" href="?sort=upvotes"{% if sort == 'upvotes' %} aria-current="page"{% endif %}>Top voted</a>
-      <a class="bv-chip" href="?sort=newest"{% if sort == 'newest' %} aria-current="page"{% endif %}>Newest</a>
-    </nav>
-  {% endif %}
-  {% if period %}
-    <nav class="bv-chips site-browse-controls" aria-label="Uploaded">
-      <a class="bv-chip" href="?period=today"{% if period == 'today' %} aria-current="page"{% endif %}>Today</a>
-      <a class="bv-chip" href="?period=week"{% if period == 'week' %} aria-current="page"{% endif %}>This week</a>
-      <a class="bv-chip" href="?period=all"{% if period == 'all' %} aria-current="page"{% endif %}>All time</a>
-    </nav>
-  {% endif %}
+  {# Sort or period chips, then Filters (skins/filters.py); switching a chip keeps the filters. #}
+  <div class="site-browse-bar">
+    {% if slug %}
+      <nav class="bv-chips site-browse-controls" aria-label="Sort">
+        <a class="bv-chip" href="?sort=favorites{% for k, v in filters.params %}&amp;{{ k }}={{ v|urlencode }}{% endfor %}"{% if sort == 'favorites' %} aria-current="page"{% endif %}>Most favorited</a>
+        <a class="bv-chip" href="?sort=upvotes{% for k, v in filters.params %}&amp;{{ k }}={{ v|urlencode }}{% endfor %}"{% if sort == 'upvotes' %} aria-current="page"{% endif %}>Top voted</a>
+        <a class="bv-chip" href="?sort=newest{% for k, v in filters.params %}&amp;{{ k }}={{ v|urlencode }}{% endfor %}"{% if sort == 'newest' %} aria-current="page"{% endif %}>Newest</a>
+      </nav>
+    {% endif %}
+    {% if period %}
+      <nav class="bv-chips site-browse-controls" aria-label="Uploaded">
+        <a class="bv-chip" href="?period=today{% for k, v in filters.params %}&amp;{{ k }}={{ v|urlencode }}{% endfor %}"{% if period == 'today' %} aria-current="page"{% endif %}>Today</a>
+        <a class="bv-chip" href="?period=week{% for k, v in filters.params %}&amp;{{ k }}={{ v|urlencode }}{% endfor %}"{% if period == 'week' %} aria-current="page"{% endif %}>This week</a>
+        <a class="bv-chip" href="?period=all{% for k, v in filters.params %}&amp;{{ k }}={{ v|urlencode }}{% endfor %}"{% if period == 'all' %} aria-current="page"{% endif %}>All time</a>
+      </nav>
+    {% endif %}
+    {% include 'skins/partials/_filters.html' with standalone=True %}
+  </div>
+  {% include 'skins/partials/_filter_chips.html' %}
 
   {% if skins %}
     <div class="bv-skin-grid site-skin-grid">
@@ -41,7 +46,7 @@
     <div class="bv-empty site-search-empty">
       <i data-lucide="image-off" aria-hidden="true"></i>
       <h2 class="bv-empty__title">No skins here yet</h2>
-      <p>{% if period and period != 'all' %}Nothing was uploaded in that time. Try a longer one.{% else %}Check back soon, or search for something else.{% endif %}</p>
+      <p>{% if filters %}No skins match these filters. Try removing one.{% elif period and period != 'all' %}Nothing was uploaded in that time. Try a longer one.{% else %}Check back soon, or search for something else.{% endif %}</p>
       <a class="bv-btn" href="{% url 'skins:search_skins' %}">Search skins</a>
     </div>
   {% endif %}

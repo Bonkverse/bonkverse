@@ -23,6 +23,7 @@ from core.bonk import fold
 from core.db import time_limited_queries
 
 from .editing import tags_of
+from .filters import SkinFilters, filter_context
 from .models import Skin
 from .votes import group_vote, why_cant_vote
 from .querysets import MIN_NAME_SIMILARITY
@@ -126,13 +127,16 @@ SKIN_RANKINGS = {
 }
 
 
-def top_skins(metric: str, limit: int, period: str = "all"):
+def top_skins(metric: str, limit: int, period: str = "all", filters=None):
     """The `limit` skins ranked highest by `metric` (a SKIN_RANKINGS key), each
     with its count as `value`. `period` (core.periods: "week", "month"; any
     other name is all time) keeps skins uploaded in that window: votes and
     favorites aren't dated, so "top this week" means the best new skins.
-    Skins with an open report are left out."""
+    Skins with an open report are left out. `filters` (skins.filters.
+    SkinFilters) narrows them first."""
     skins = Skin.objects.without_open_reports().created_in(period)
+    if filters:
+        skins = filters.apply(skins)
     # A board of zeros says nothing (design review): only skins with a count.
     return SKIN_RANKINGS[metric](skins).filter(value__gt=0)[:limit]
 
@@ -226,3 +230,12 @@ def vote_state(user, skin) -> dict:
         "current_vote": group_vote(user, [skin.id]).get(skin.id),
         "blocked": why_cant_vote(user),
     }
+
+
+def skin_filters(request, groups):
+    """The skin filters in `request` (skins/filters.py SkinFilters), keeping
+    only `groups` ("wearable", "colour", "style", "uploaded"), with the
+    template context for the Filters button: (filters, context function).
+    For pages outside skins (Top skins)."""
+    filters = SkinFilters.from_request(request, groups=groups)
+    return filters, lambda others=(): filter_context(filters, others)

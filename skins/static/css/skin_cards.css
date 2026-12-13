@@ -234,3 +234,117 @@ label.site-chooser__pick {
 .bv-skin-card__body > .bv-pill {
   width: fit-content;
 }
+
+/* ── Filters (skins/partials/_filters.html, skins/filters.py) ─────────────
+   A Filters button opens a panel; filters that are on show as chips you can
+   remove. Like every pop-up, the panel has a fixed maximum size that fits
+   the screen (claude/editor-feedback-principles.md), and is a bottom sheet
+   on phones. */
+.site-search-filters {
+  align-items: flex-end;
+}
+.site-browse-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bv-space-3);
+  margin-bottom: var(--bv-space-2);
+}
+.site-browse-bar .site-browse-controls,
+.site-browse-bar .site-top__periods {
+  margin: 0;
+}
+.site-filters-form {
+  display: contents;
+}
+.site-filters {
+  position: relative;
+}
+.site-filters__button {
+  gap: var(--bv-space-2);
+}
+.site-filters__button svg {
+  width: 18px;
+  height: 18px;
+}
+.site-filters__count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--bv-radius-pill);
+  background: var(--bv-selected);
+  color: var(--bv-text);
+  font-size: var(--bv-text-sm);
+  font-weight: 700;
+}
+.site-filters__panel:not([hidden]) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.site-filters__panel {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(520px, 70dvh);
+  padding: 0;
+  overflow: hidden;
+}
+.site-filters__groups {
+  display: grid;
+  gap: var(--bv-space-4);
+  padding: var(--bv-space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.site-filters__group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.site-filters__group legend {
+  padding: 0;
+  margin-bottom: var(--bv-space-1);
+}
+.site-filters__options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  column-gap: var(--bv-space-3);
+}
+.site-filters__group--wearable .site-filters__options {
+  grid-template-columns: minmax(0, 1fr);
+}
+.site-filters__group--colour .site-filters__options {
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+.site-filters__options .bv-check {
+  padding-top: 0;
+  align-items: center;
+}
+.site-filters__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--bv-space-2);
+  padding: var(--bv-space-3) var(--bv-space-4);
+  border-top: 1px solid var(--bv-control);
+}
+.site-filter-chips {
+  align-items: center;
+  margin-bottom: var(--bv-space-4);
+}
+.site-filter-chip svg {
+  width: 16px;
+  height: 16px;
+}
+.site-filter-chips__clear {
+  font-size: var(--bv-text-sm);
+  color: var(--bv-link);
+}
+@media (max-width: 600px) {
+  .site-filters__panel {
+    position: fixed;
+    inset: auto 8px 8px 8px;
+    width: auto;
+    max-height: 80dvh;
+  }
+}

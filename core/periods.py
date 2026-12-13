@@ -19,6 +19,7 @@ PERIODS = {
     "today": timedelta(days=1),
     "week": timedelta(days=7),
     "month": timedelta(days=30),
+    "year": timedelta(days=365),
 }
 
 
