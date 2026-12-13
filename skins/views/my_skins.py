@@ -17,8 +17,8 @@ from django.views.decorators.http import require_POST
 
 from core.auth_guards import api_login_required
 from core.ratelimits import limit
-from skins import editing
-from skins.models import Skin
+from skins import drafts, editing
+from skins.models import Skin, SkinDraft
 
 MAX_BULK_DELETE = 100
 
@@ -100,8 +100,19 @@ MAX_LISTED = 500
 def my_skins_api(request):
     """Your published skins, newest first, for the skin editor's Skins page
     (RFC-0005 2B): what Publish made, with codes to draw thumbnails and open
-    them in the editor."""
-    skins = Skin.objects.made_by(request.user.username).order_by("-created_at")[:MAX_LISTED]
+    them in the editor. `draft_id` is the skin's draft in the editor, if it
+    has one; `unpublished_changes`, whether that draft has edits not yet
+    published."""
+    skins = list(Skin.objects.made_by(request.user.username).order_by("-created_at")[:MAX_LISTED])
+    # Each skin's draft in the editor (the newest, if several), so the Skins
+    # page opens that draft, with its history, instead of a fresh copy.
+    linked = {}
+    for draft in (
+        SkinDraft.objects.filter(user=request.user, published_skin__in=skins)
+        .select_related("published_skin")
+        .order_by("updated_at")
+    ):
+        linked[draft.published_skin_id] = draft
     return JsonResponse(
         {
             "ok": True,
@@ -117,6 +128,10 @@ def my_skins_api(request):
                     "upvotes": s.upvotes,
                     "created_at": s.created_at.isoformat(),
                     "updated_at": (s.updated_at or s.created_at).isoformat(),
+                    "draft_id": linked[s.id].id if s.id in linked else None,
+                    "unpublished_changes": (
+                        drafts.unpublished_changes(linked[s.id]) if s.id in linked else False
+                    ),
                 }
                 for s in skins
             ],
