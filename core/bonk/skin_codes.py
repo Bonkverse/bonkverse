@@ -6,12 +6,19 @@ the skin editor's decoder does (skin-editor src/bonk/decode/decodeSkinCore.js)
 and refuses anything that isn't a real skin, so text or other data can't be
 stored as a code. `SkinCode.from_avatar()` goes the other way: it writes a
 code from the `{layers, bc}` form a replay stores, as the editor writes codes.
+
+Reading a code is lenient (the gallery keeps skins bonk.io wouldn't show as
+made, e.g. 17+ layers). `ParsedSkin.wear_problems()` is the strict check
+Wear uses: it matches the skin editor's src/engine/bonk/native.js and bonk.io's
+own Skin.makeSafe / Skin.fromObject (skin-editor
+docs/bonk-skin-specification.md).
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import math
 import re
 import struct
 from dataclasses import dataclass
@@ -33,6 +40,13 @@ MAX_LAYERS = 128
 # Slot indexes go past the layer count when layers were removed (empty
 # slots stay in the list).
 _MAX_SLOT_INDEX = 255
+# Wear's limits (bonk.io's Skin.makeSafe and Skin.fromObject). A skin past
+# them isn't worn: bonk.io would reset the value, or (17+ layers) show other
+# players only the base color. Owner decision 2026-12-12: no "wear anyway".
+WEAR_MAX_LAYERS = 16
+WEAR_MAX_SCALE = 10  # |scale|; bonk.io resets it to 0.25
+WEAR_MAX_ANGLE = 9999  # |angle| in degrees; bonk.io resets it to 0
+WEAR_MAX_POSITION = 99999  # |x|, |y|; bonk.io moves it to 0
 # 128 layers are about 3.6 KB; base64 and URL-encoding make that ~6 KB.
 MAX_CODE_LENGTH = 12000
 
@@ -75,6 +89,33 @@ class SkinLayer:
 class ParsedSkin:
     base_color: int
     layers: tuple[SkinLayer, ...]  # in slot order (bottom to top)
+
+    def wear_problems(self) -> list[str]:
+        """Why bonk.io wouldn't wear this skin as it is, as sentences
+        ("it has 17 shapes; ..."); empty when it's wearable.
+
+        Shape ids, colors and flips are already checked when the code is
+        read; this adds the layer count and the numbers bonk.io would reset
+        (including NaN and infinity).
+        """
+        problems = []
+        if len(self.layers) > WEAR_MAX_LAYERS:
+            problems.append(
+                f"it has {len(self.layers)} shapes; past {WEAR_MAX_LAYERS} bonk.io "
+                "shows other players only the base color"
+            )
+        for n, layer in enumerate(self.layers, start=1):
+            checks = (
+                (layer.scale, WEAR_MAX_SCALE, "scale"),
+                (layer.angle, WEAR_MAX_ANGLE, "angle"),
+                (layer.x, WEAR_MAX_POSITION, "position"),
+                (layer.y, WEAR_MAX_POSITION, "position"),
+            )
+            for value, limit, what in checks:
+                if not math.isfinite(value) or abs(value) > limit:
+                    problems.append(f"shape {n}'s {what} is outside what bonk.io keeps")
+                    break
+        return problems
 
 
 @dataclass(frozen=True)

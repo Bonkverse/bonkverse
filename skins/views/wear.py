@@ -17,6 +17,9 @@ JSON contract the frontend relies on (tests/test_wear.py):
                                or the broker needs the password
 - 401 without auth          -> the bonk.io credentials were wrong
 - any other failure         -> no modal; show `message` (a sentence):
+    422 not_wearable     bonk.io would change the skin (a value it resets) or
+                         show others only its base color (17+ shapes); refused
+                         before anything is sent (skins/wearing.py)
     422 avatar_too_big   the skin is over bonk.io's size limit
     503 rate_limited     bonk.io is limiting skin changes from Bonkverse, or
                          its login pause is on (which stops wears and token
@@ -175,6 +178,10 @@ def _refusal_response(request, refusal: wearing.Refusal) -> JsonResponse:
     """The JSON reply for a wear that didn't happen (the module's contract)."""
     if refusal.kind == wearing.RECONNECT:
         return _reconnect_response(request)
+    if refusal.kind == wearing.NOT_WEARABLE:
+        return JsonResponse(
+            {"ok": False, "error": wearing.NOT_WEARABLE, "message": refusal.reason}, status=422
+        )
     if refusal.kind == wearing.IN_PROGRESS:
         return JsonResponse(
             {"ok": False, "error": "wear_in_progress", "message": _IN_PROGRESS_MESSAGE},

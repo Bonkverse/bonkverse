@@ -59,3 +59,21 @@ class CategoryCoverFactory(factory.django.DjangoModelFactory):
 
     category = "animals"
     skin = factory.SubFactory(SkinFactory)
+
+
+def wear_code(*, layers=1, scale=1.0, angle=0.0, x=0.0, y=0.0) -> str:
+    """A skin code with `layers` circles, written as bonk.io writes them; the
+    first circle gets the given scale, angle and position (for Wear's checks)."""
+    import base64
+    import struct
+
+    out = bytearray([0x0A, 0x07, 0x03, 0x61, 0x00, 0x02, 0x09])
+    count = 2 * layers + 1
+    out += bytes([count]) if count < 0x80 else bytes([0x80 | count >> 7, count & 0x7F])
+    out.append(0x01)
+    for n in range(layers):
+        out += bytes([0x0A, 0x07, 0x05, 0x61, 0x6C]) if n == 0 else bytes([0x0A, 0x05])
+        values = (scale, angle, x, y) if n == 0 else (1.0, 0.0, 0.0, 0.0)
+        out += struct.pack(">HHffffBBI", 1, 13, *values, 0, 0, 0x112233)
+    out += (0x112233).to_bytes(4, "big")
+    return base64.b64encode(bytes(out)).decode()

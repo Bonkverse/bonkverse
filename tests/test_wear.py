@@ -19,7 +19,7 @@ import requests
 
 from accounts.models import BonkAccountLink, UserEvent
 from tests.conftest import connect_bonk, load_bonk_fixture, make_bonk_token
-from tests.factories import UserFactory, SkinFactory
+from tests.factories import SKIN_CODE, UserFactory, SkinFactory, wear_code
 
 BONK_LOGIN_URL = "https://bonk2.io/scripts/login_legacy.php"
 BONK_AVATAR_UPDATE_URL = "https://bonk2.io/scripts/avatar_update.php"
@@ -249,6 +249,20 @@ class TestWearSkin:
         assert response.status_code == 404
 
 
+class TestWearGallerySkinBonkWouldChange:
+    def test_a_17_shape_gallery_skin_is_refused_but_stays_in_the_gallery(
+        self, bonk_session_client, mocked_http
+    ):
+        skin = SkinFactory(skin_code=wear_code(layers=17))
+
+        response = bonk_session_client.post(_wear_url(skin.id))
+
+        assert response.status_code == 422
+        assert response.json()["error"] == "not_wearable"
+        assert all(c.request.url != BONK_AVATAR_UPDATE_URL for c in mocked_http.calls)
+        skin.refresh_from_db()  # still there, for viewing
+
+
 class TestWearSkinCode:
     URL = "/api/skins/wear-code/"
 
@@ -263,10 +277,45 @@ class TestWearSkinCode:
             BONK_AVATAR_UPDATE_URL, json=load_bonk_fixture("avatar_update_success")
         )
 
-        response = bonk_session_client.post(self.URL, {"skin_code": "RAWCODE", "slot": "1"})
+        response = bonk_session_client.post(self.URL, {"skin_code": SKIN_CODE, "slot": "1"})
 
         assert response.json() == {"ok": True, "slot": 1}
-        assert _sent_form(call.calls[0])["newavatar"] == "RAWCODE"
+        assert _sent_form(call.calls[0])["newavatar"] == SKIN_CODE
+
+    # Wear refuses what bonk.io would change, with no override (owner,
+    # 2026-12-12); nothing is sent to bonk.io.
+    @pytest.mark.parametrize(
+        "code, says",
+        [
+            (wear_code(layers=17), "17 shapes"),
+            (wear_code(scale=11), "scale"),
+            (wear_code(angle=float("nan")), "angle"),
+            (wear_code(x=100000), "position"),
+            ("RAWCODE", "isn't a bonk.io skin code"),
+        ],
+    )
+    def test_a_skin_bonk_would_change_is_refused_before_bonk_is_asked(
+        self, bonk_session_client, mocked_http, code, says
+    ):
+        response = bonk_session_client.post(self.URL, {"skin_code": code, "slot": "1"})
+
+        assert response.status_code == 422
+        assert response.json()["error"] == "not_wearable"
+        assert says in response.json()["message"]
+        assert "auth" not in response.json()  # no login modal
+        assert mocked_http.calls == [] or all(
+            c.request.url != BONK_AVATAR_UPDATE_URL for c in mocked_http.calls
+        )
+
+    def test_16_shapes_and_the_limits_themselves_are_wearable(
+        self, bonk_session_client, mocked_http
+    ):
+        mocked_http.post(BONK_AVATAR_UPDATE_URL, json=load_bonk_fixture("avatar_update_success"))
+        code = wear_code(layers=16, scale=10, angle=-9999, x=99999)
+
+        response = bonk_session_client.post(self.URL, {"skin_code": code, "slot": "1"})
+
+        assert response.json() == {"ok": True, "slot": 1}
 
 
 class TestBonkLoginForWear:

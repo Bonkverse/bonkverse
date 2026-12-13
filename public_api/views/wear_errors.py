@@ -19,6 +19,8 @@ def wear_refused(refusal, account) -> object:
         refusal.kind == wearing.BONK and refusal.result.error == BonkError.TOKEN_REJECTED
     ):
         return fail("not_connected", 409, account=account.username)
+    if refusal.kind == wearing.NOT_WEARABLE:
+        return fail("not_wearable", 422, detail=refusal.reason)
     if refusal.kind == wearing.IN_PROGRESS:
         return fail("wear_in_progress", 429)
     if refusal.kind == wearing.PAUSED:

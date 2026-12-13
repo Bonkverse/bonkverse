@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from django.core.cache import cache
 
 from accounts.services import ReconnectNeeded, TokensPaused, TokensUnavailable, usable_bonk_token
-from core.bonk import AvatarSlot
+from core.bonk import AvatarSlot, InvalidSkinCode, SkinCode
 from integrations.bonk_api import BonkAvatarUpdateResult, BonkError, get_client
 from players.services import WornSkinSource, forget_user_skin, record_worn_skin
 
@@ -39,6 +39,7 @@ IN_PROGRESS = "wear_in_progress"  # another wear for this account is waiting on 
 PAUSED = "paused"  # bonk.io's login pause is on; `seconds` left
 UNAVAILABLE = "unavailable"  # bonk.io couldn't be reached
 BONK = "bonk"  # bonk.io answered and didn't apply it; `result`
+NOT_WEARABLE = "not_wearable"  # not a skin bonk.io would wear as it is; `reason`
 
 
 @dataclass
@@ -46,6 +47,7 @@ class Refusal:
     kind: str
     seconds: int | None = None
     result: BonkAvatarUpdateResult | None = None
+    reason: str | None = None
 
 
 @contextmanager
@@ -88,6 +90,18 @@ def _token(link, *, force_refresh=False) -> tuple[str | None, Refusal | None]:
         return None, Refusal(UNAVAILABLE)
 
 
+def wear_refusal_reason(skin_code: str) -> str | None:
+    """Why this code can't be worn, as a sentence; None if it can."""
+    try:
+        problems = SkinCode(skin_code).parse().wear_problems()
+    except (InvalidSkinCode, ValueError):
+        return "This isn't a bonk.io skin code."
+    if not problems:
+        return None
+    more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
+    return f"This skin can't be worn: {problems[0]}{more}."
+
+
 def wear(user, link, skin_code: str, slot: AvatarSlot) -> Refusal | None:
     """Send `skin_code` to `link`'s bonk.io account, in `slot`.
 
@@ -96,8 +110,15 @@ def wear(user, link, skin_code: str, slot: AvatarSlot) -> Refusal | None:
     before its expiry ("token"), it's refreshed once and the wear tried
     again; never more.
 
+    A code bonk.io would change (a value it resets) or show other players
+    only as the base color (17+ shapes) is refused before anything is sent,
+    with no override (owner, 2026-12-12; ParsedSkin.wear_problems).
+
     Returns None when bonk.io applied it, else why not.
     """
+    reason = wear_refusal_reason(skin_code)
+    if reason:
+        return Refusal(NOT_WEARABLE, reason=reason)
     with _wear_lock(user.pk) as acquired:
         if not acquired:
             return Refusal(IN_PROGRESS)

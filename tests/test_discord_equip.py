@@ -13,7 +13,7 @@ from django.test import Client
 from accounts import groups
 from accounts.models import DiscordLink, UserEvent
 from tests.conftest import connect_bonk, load_bonk_fixture
-from tests.factories import SkinFactory, UserFactory
+from tests.factories import SkinFactory, UserFactory, wear_code
 
 pytestmark = pytest.mark.django_db
 
@@ -91,6 +91,16 @@ def test_an_account_not_connected_for_wear_is_refused(client, skin):
 
     assert (reply.status_code, reply.json()["error"]) == (409, "not_connected")
     assert reply.json()["account"] == "NotConnected"
+
+
+def test_a_skin_bonk_would_change_is_refused_before_bonk_is_asked(client, alice, mocked_http):
+    skin = SkinFactory(skin_code=wear_code(layers=17))
+
+    reply = _equip(client, skin.pk)
+
+    assert (reply.status_code, reply.json()["error"]) == (422, "not_wearable")
+    assert "17 shapes" in reply.json()["detail"]
+    assert AVATAR_URL not in [c.request.url for c in mocked_http.calls]
 
 
 def test_too_big_skin(client, alice, skin, mocked_http):
