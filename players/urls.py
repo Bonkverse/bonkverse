@@ -37,6 +37,12 @@ urlpatterns = [
         {"kind": "thumbnail"},
         name="player_skin_avatar_thumb",
     ),
+    # One of the player's bonk.io avatar slots (selectors.skin_slots).
+    path(
+        "player/<username:username>/slot/<int:number>.png",
+        views.slot_image,
+        name="player_slot_image",
+    ),
     path("settings/profile/", views.profile_settings, name="profile_settings"),
     path(
         "settings/profile/apply-to-all/",

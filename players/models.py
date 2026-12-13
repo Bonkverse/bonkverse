@@ -15,7 +15,8 @@ from django.utils import timezone
 class ProfileVisibility(models.Model):
     """Which sections of a Bonkverse user's public profile other people see.
 
-    Everything is public by default. The owner always sees every section of
+    Everything is public by default except skin_slots (PRIVATE_BY_DEFAULT).
+    The owner always sees every section of
     their own profile. Players without a Bonkverse account have no row and
     their profile is fully public (it is built from public bonk.io replays);
     signing up is how they get these switches.
@@ -31,6 +32,10 @@ class ProfileVisibility(models.Model):
     friends = models.BooleanField(default=True)
     skins = models.BooleanField(default=True)
     favorites = models.BooleanField(default=True)
+    # The skins in the bonk.io account's 5 avatar slots. Private by default
+    # (in bonk.io only the active skin is seen by others), unlike every
+    # other section (owner, 2026-12-13).
+    skin_slots = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     # (field, label, what it shows), in tab order. The settings form, the
@@ -49,7 +54,15 @@ class ProfileVisibility(models.Model):
         ),
         ("skins", "Skins", "Skins you created on Bonkverse."),
         ("favorites", "Favorites", "Skins you favorited."),
+        (
+            "skin_slots",
+            "Skin slots",
+            "The skins in your 5 bonk.io avatar slots and which one you wear. "
+            "Only you see them unless you switch this on.",
+        ),
     ]
+    # Private unless switched on: not listed as "hidden" to visitors.
+    PRIVATE_BY_DEFAULT = {"skin_slots"}
 
     class Meta:
         verbose_name_plural = "profile visibility"
