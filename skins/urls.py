@@ -20,6 +20,7 @@ from skins.views import (
     search,
     share,
     skin_detail,
+    skin_source,
     upload,
     votes,
     wear,
@@ -57,6 +58,8 @@ urlpatterns = [
     path("api/skins/<int:skin_id>/report/", report.report_skin, name="report_skin"),
     # From the skin editor and BonxBot
     path("api/publish-skin/", publish.publish_skin, name="publish_skin"),
+    # What a pasted skin code or link is (the editor's Open box, RFC-0005 2C)
+    path("api/skin-source/", skin_source.skin_source, name="api_skin_source"),
     path("api/bot/skins/", bot_skins.submit_skin, name="api_bot_submit_skin"),
     # The skin editor's cloud drafts (RFC-0005 2B)
     path("api/my-skins/", my_skins.my_skins_api, name="api_my_skins"),

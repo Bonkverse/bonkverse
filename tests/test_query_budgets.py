@@ -46,8 +46,9 @@ BUDGETS = {
     "/leaderboards/upvoted/": (2, 5),
     "/leaderboards/favorited/": (2, 5),
     # Signed in, the skin page also reads the voter's bonk.io level (level 5
-    # to vote, RFC-0003 phase 5, 2026-11-24).
-    "DETAIL": (3, 9),
+    # to vote, RFC-0003 phase 5, 2026-11-24). One more for its Remixes list
+    # (RFC-0005 2C, 2026-12-13).
+    "DETAIL": (3, 10),
     # Your own profile's Skins tab (owner cards); signed in as OWNER only.
     "MY_SKINS": (None, 16),
 }

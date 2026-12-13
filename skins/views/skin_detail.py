@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 from django.shortcuts import render, get_object_or_404
 from core.ratelimits import limit
 from skins.models import Skin
@@ -5,14 +7,28 @@ from skins.selectors import vote_state
 from django.conf import settings
 
 
+REMIXES_SHOWN = 12
+
+
 @limit("browse")
 def skin_detail(request, skin_id):
-    skin = get_object_or_404(Skin, id=skin_id)
+    # remix_of: a remix's credit links to its original without another query.
+    skin = get_object_or_404(Skin.objects.select_related("remix_of"), id=skin_id)
 
     # The page's own address without any query string: what Copy link copies
     # and what link previews point at.
     page_url = request.build_absolute_uri(skin.get_absolute_url())
     editor_url = f"{settings.BONKVERSE_EDITOR_URL}?skin={skin.skin_code}"
+    # The beta opens it from this page, so it knows whose skin it is (remix
+    # credit, RFC-0005 2C): `from` is this skin's id.
+    beta = settings.BONKVERSE_BETA_EDITOR_URL
+    beta_url = (
+        f"{beta}{'' if beta.endswith('.html') else '/'}?skin={quote(skin.skin_code, safe='%')}&from={skin.id}"
+        if skin.skin_code
+        else None
+    )
+    # Remixes published from this skin in the editor, newest first.
+    remixes = list(skin.remixes.order_by("-created_at")[: REMIXES_SHOWN + 1])
     png_path = f"{settings.MEDIA_URL}skins/{skin.id}.png"
     image_url = request.build_absolute_uri(png_path)
 
@@ -51,6 +67,9 @@ def skin_detail(request, skin_id):
             "skin": skin,
             "og": og,
             "editor_url": editor_url,
+            "beta_url": beta_url,
+            "remixes": remixes[:REMIXES_SHOWN],
+            "more_remixes": len(remixes) > REMIXES_SHOWN,
             "share_url": share_url,
             "fav_count": fav_count,
             "is_favorited": is_favorited,

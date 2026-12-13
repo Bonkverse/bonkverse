@@ -208,6 +208,10 @@
     "name": "skins:publish_skin"
   },
   {
+    "route": "api/skin-source/",
+    "name": "skins:api_skin_source"
+  },
+  {
     "route": "api/skins/<int:skin_id>/favorite/",
     "name": "skins:api_toggle_favorite"
   },

@@ -121,6 +121,15 @@ BONKVERSE_BASE_URL = os.getenv("BONKVERSE_BASE_URL", "https://bonkverse.io").rst
 # own dev server for those apps.
 BONKVERSE_EDITOR_URL = os.getenv("BONKVERSE_EDITOR_URL", "http://localhost:5173").rstrip("/")
 BONKVERSE_REPLAYS_URL = os.getenv("BONKVERSE_REPLAYS_URL", "http://localhost:5173").rstrip("/")
+# The beta skin editor (RFC-0005): "Edit in beta" on skin pages. By default
+# the beta.* host beside the editor's (editor.bonkverse.io ->
+# beta.editor.bonkverse.io), or the editor's own beta.html locally.
+BONKVERSE_BETA_EDITOR_URL = os.getenv(
+    "BONKVERSE_BETA_EDITOR_URL",
+    BONKVERSE_EDITOR_URL.replace("://editor.", "://beta.editor.", 1)
+    if "://editor." in BONKVERSE_EDITOR_URL
+    else BONKVERSE_EDITOR_URL + "/beta.html",
+).rstrip("/")
 # The docs site (Bonkverse/docs, ADR 0012); the developer portal links to it.
 BONKVERSE_DOCS_URL = os.getenv("BONKVERSE_DOCS_URL", "https://docs.bonkverse.io").rstrip("/")
 

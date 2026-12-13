@@ -1,0 +1,98 @@
+/* Remix credit and the Remixes list on a skin's page (RFC-0005 2C). */
+.bv-remix-of {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35em;
+  margin: var(--bv-space-1) 0 0;
+  color: var(--bv-muted);
+  font-size: var(--bv-text-sm);
+}
+.bv-remix-of svg,
+.bv-remix-of i {
+  width: 14px;
+  height: 14px;
+}
+.bv-remix-of a {
+  color: var(--bv-link);
+}
+
+/* Lined up with the skin above it (components.css .bv-skin-detail widths). */
+.bv-remixes {
+  max-width: 560px;
+  margin: var(--bv-space-8, 40px) auto 0;
+}
+@media (min-width: 900px) {
+  .bv-remixes {
+    max-width: 880px;
+  }
+}
+.bv-remixes__title {
+  margin: 0;
+  font-size: var(--bv-text-lg, 1.125rem);
+}
+.bv-remixes__grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--bv-space-3);
+  margin-top: var(--bv-space-3);
+}
+@media (min-width: 640px) {
+  .bv-remixes__grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+@media (min-width: 900px) {
+  .bv-remixes__grid {
+    grid-template-columns: repeat(5, 1fr);
+  }
+}
+.bv-remix-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--bv-space-1);
+  min-width: 0;
+  padding: var(--bv-space-3);
+  border-radius: var(--bv-radius);
+  background: var(--bv-card);
+  box-shadow: var(--bv-card-shadow);
+  color: var(--bv-text);
+  text-align: center;
+  text-decoration: none;
+  transition: background-color var(--bv-fade) var(--bv-ease-out), transform var(--bv-fade) var(--bv-ease-out);
+}
+.bv-remix-tile:hover {
+  background: var(--bv-hover);
+  transform: translateY(-2px);
+}
+.bv-remix-tile .skin-tile-img {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: var(--bv-thumb);
+}
+.bv-remix-tile .skin-tile-meta {
+  display: contents;
+}
+.bv-remix-tile .name {
+  max-width: 100%;
+  font-size: var(--bv-text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.bv-remix-tile .by {
+  max-width: 100%;
+  color: var(--bv-muted);
+  font-size: var(--bv-text-xs);
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bv-remix-tile {
+    transition: none;
+  }
+  .bv-remix-tile:hover {
+    transform: none;
+  }
+}

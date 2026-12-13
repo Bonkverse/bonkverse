@@ -53,7 +53,10 @@ def draft_list(request):
         return HttpResponseNotAllowed(["GET", "POST"])
     try:
         data, code, published = _read_body(request)
-        draft = drafts.create(request.user, data=data, code=code, published=published)
+        origin = drafts.clean_origin(request.POST.get("origin"), request.user)
+        draft = drafts.create(
+            request.user, data=data, code=code, published=published, origin=origin
+        )
     except drafts.DraftError as err:
         return _bad(err, 409 if err.code == "draft_limit" else 422)
     return JsonResponse({"ok": True, "draft": drafts.summary(draft)}, status=201)
