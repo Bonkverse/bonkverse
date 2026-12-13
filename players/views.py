@@ -8,7 +8,7 @@ from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 from django.urls import reverse
 
-from core.bonk import dbid, fold, levels
+from core.bonk import dbid, fold, levels, same_name
 from core.ratelimits import limit
 from accounts.services import (
     account_rows,
@@ -77,6 +77,42 @@ def skin_avatar(request, username, kind):
         raise Http404("no skin image") from None
     response = FileResponse(image, content_type="image/png")
     response["Cache-Control"] = SKIN_AVATAR_CACHE_CONTROL
+    return response
+
+
+# Slot images are seen only by whoever may see the slots, so no shared cache
+# keeps a copy (making the slots private again takes effect at once).
+SLOT_IMAGE_CACHE_CONTROL = "private, max-age=3600"
+
+
+@limit("media")
+def slot_image(request, username, number):
+    """One of a player's bonk.io avatar slots as a PNG thumbnail (the Skins
+    tab's "Skin slots"). 404 unless the viewer is the owner or the owner
+    made their slots public, and when the slot or its image isn't known."""
+    if not 1 <= number <= 5:
+        raise Http404("no such slot")
+    account = selectors.site_account(username)
+    if account is None:
+        raise Http404("no such player")
+    is_owner = request.user.is_authenticated and same_name(request.user.username, account.username)
+    bonk_player = selectors.bonk_players_named([username]).get(fold(username))
+    if not is_owner:
+        hidden = not selectors.visibility_for(account).skin_slots
+        opted_out = bonk_player is not None and bonk_player.opted_out_at is not None
+        if hidden or opted_out:
+            raise Http404("no skin image")
+    codes = selectors.slot_codes(selectors.slot_link(account, bonk_player))
+    code = codes[number - 1] if codes else None
+    rel_path = code_image(code, "thumbnail") if isinstance(code, str) else None
+    if rel_path is None:
+        raise Http404("no skin image")
+    try:
+        image = open(os.path.join(settings.MEDIA_ROOT, rel_path), "rb")  # noqa: SIM115
+    except FileNotFoundError:
+        raise Http404("no skin image") from None
+    response = FileResponse(image, content_type="image/png")
+    response["Cache-Control"] = SLOT_IMAGE_CACHE_CONTROL
     return response
 
 

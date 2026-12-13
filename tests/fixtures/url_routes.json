@@ -400,6 +400,10 @@
     "name": "players:player_skins"
   },
   {
+    "route": "player/<username:username>/slot/<int:number>.png",
+    "name": "players:player_slot_image"
+  },
+  {
     "route": "players/",
     "name": "players:players_directory"
   },

@@ -680,3 +680,88 @@ a.pv-friend:hover { background: var(--bv-hover); color: var(--bv-text); text-dec
   margin: var(--bv-space-4) 0 var(--bv-space-1);
   font-size: var(--bv-text-sm);
 }
+
+/* Skins tab: the bonk.io account's 5 avatar slots (selectors.skin_slots). */
+.pv-slots {
+  margin-bottom: var(--bv-space-6, 32px);
+}
+.pv-slots__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bv-space-2) var(--bv-space-3);
+  align-items: baseline;
+  justify-content: space-between;
+}
+.pv-slots__head i,
+.pv-slots__head svg {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+}
+.pv-slots__grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--bv-space-3);
+  margin: var(--bv-space-3) 0 var(--bv-space-2);
+  padding: 0;
+  list-style: none;
+}
+.pv-slot {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: var(--bv-space-3) var(--bv-space-2);
+  border: 1px solid var(--bv-divider);
+  border-radius: var(--bv-radius);
+  background: var(--bv-card);
+  text-align: center;
+}
+/* The slot worn in game: a fill, not an outline (teal outlines mean focus
+   or selection, tests/test_one_look.py). */
+.pv-slot--active {
+  background: var(--bv-hover);
+}
+.pv-slot__img {
+  width: 88px;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--bv-thumb);
+}
+.pv-slot__img--none {
+  display: grid;
+  place-items: center;
+  color: var(--bv-muted);
+  font-size: var(--bv-text-lg, 1.125rem);
+}
+.pv-slot__name {
+  font-weight: 600;
+}
+.pv-slot__badge {
+  padding: 1px 8px;
+  border-radius: var(--bv-radius-pill);
+  background: var(--bv-inset);
+  color: var(--bv-link);
+  font-size: var(--bv-text-xs);
+  font-weight: 600;
+}
+.pv-slot__edit {
+  color: var(--bv-link);
+}
+@media (max-width: 560px) {
+  .pv-slots__grid {
+    gap: var(--bv-space-2);
+  }
+  .pv-slot {
+    padding: var(--bv-space-2) 2px;
+  }
+  .pv-slot__name {
+    font-size: var(--bv-text-xs);
+  }
+  .pv-slot__long {
+    display: none;
+  }
+}

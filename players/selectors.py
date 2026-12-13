@@ -16,7 +16,7 @@ header and My Profile (user_skin_avatars, through context_processors.py).
 from __future__ import annotations
 
 import hashlib
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -27,6 +27,7 @@ from django.db.models.functions import Lower, RTrim
 from django.utils import timezone
 
 from core.bonk import fold, same_name
+from core.bonk.skin_codes import DEFAULT_SKIN_CODE
 from core.db import folded
 from integrations.replays import (
     PlayerError,
@@ -274,7 +275,12 @@ def profile_base(username, viewer, active=""):
         return {"opted_out": True, "username": lookup_name}
     visibility = visibility_for(account) if account else None
     saved = (
-        visibility.as_dict() if visibility else {f: True for f, _, _ in ProfileVisibility.SECTIONS}
+        visibility.as_dict()
+        if visibility
+        else {
+            f: f not in ProfileVisibility.PRIVATE_BY_DEFAULT
+            for f, _, _ in ProfileVisibility.SECTIONS
+        }
     )
     shown = {f: True for f in saved} if is_owner else saved
     name = (profile or {}).get("username") or (
@@ -287,7 +293,9 @@ def profile_base(username, viewer, active=""):
             continue
         if needs_replays and profile is None:
             continue
-        if slug == "skins" and not (account and (shown["skins"] or shown["favorites"])):
+        if slug == "skins" and not (
+            account and (shown["skins"] or shown["favorites"] or shown["skin_slots"])
+        ):
             continue
         if slug == "friends" and not (bonk_player or account):
             continue
@@ -316,7 +324,13 @@ def profile_base(username, viewer, active=""):
         "also_plays_as": shown_alongside(account) if account else [],
         "is_owner": is_owner,
         "shown": shown,
-        "hidden_labels": [label for f, label, _ in ProfileVisibility.SECTIONS if not saved[f]],
+        # Whether the owner made their skin slots public (skin_slots).
+        "saved_skin_slots": saved["skin_slots"],
+        "hidden_labels": [
+            label
+            for f, label, _ in ProfileVisibility.SECTIONS
+            if not saved[f] and f not in ProfileVisibility.PRIVATE_BY_DEFAULT
+        ],
         "profile": profile,
         "replays_error": error,
         "summary": charts.summary(profile) if profile else None,
@@ -671,9 +685,64 @@ def _versioned_thumb(username, version):
     return f"{path}?v={version}"
 
 
+def slot_link(account, bonk_player):
+    """The account link whose slots a profile shows: this bonk.io account's
+    link to this Bonkverse account, or None."""
+    if account is None or bonk_player is None:
+        return None
+    return BonkAccountLink.objects.filter(user=account, bonk_player=bonk_player).first()
+
+
+def slot_codes(link):
+    """The link's 5 slot codes, or None if they aren't known yet."""
+    codes = getattr(link, "slot_codes", None)
+    return codes if isinstance(codes, list) and len(codes) == 5 else None
+
+
+def skin_slots(base):
+    """The Skins tab's "Skin slots" (owner, 2026-12-13): what's in each of
+    the bonk.io account's avatar slots, the active one marked. Only the
+    owner sees it unless they made it public. None when it isn't shown;
+    {"slots": None} for the owner when they aren't known yet."""
+    if not base["shown"].get("skin_slots"):
+        return None
+    link = slot_link(base["account"], base["bonk_player"])
+    codes = slot_codes(link)
+    if codes is None:
+        return {"slots": None} if base["is_owner"] else None
+    name = base["username"]
+    beta = settings.BONKVERSE_BETA_EDITOR_URL
+    beta = beta if beta.endswith(".html") else beta + "/"
+    return {
+        "slots": [
+            {
+                "number": n,
+                "active": n == link.active_slot,
+                "default": code == DEFAULT_SKIN_CODE,
+                "image_url": (
+                    f"{charts.profile_path(name)}slot/{n}.png?v={skin_version(code)}"
+                    if isinstance(code, str)
+                    else None
+                ),
+                "beta_url": (
+                    f"{beta}?skin={quote(code, safe='')}"
+                    if isinstance(code, str) and base["is_owner"]
+                    else None
+                ),
+            }
+            for n, code in enumerate(codes, start=1)
+        ],
+        "seen_at": link.slots_seen_at,
+        "public": not base["is_owner"] or base["saved_skin_slots"],
+    }
+
+
 def skins(base, viewer, view, sort, page):
     account, shown = base["account"], base["shown"]
     views = [v for v, ok in (("created", shown["skins"]), ("favorites", shown["favorites"])) if ok]
+    if not views:
+        # Only the skin slots are shown.
+        return {"views": [], "view": None, "slots": skin_slots(base)}
     view = view if view in views else views[0]
     sort = sort if sort in SKIN_SORTS else ("top" if view == "created" else "new")
     qs = (
@@ -700,6 +769,7 @@ def skins(base, viewer, view, sort, page):
         "page_obj": page_obj,
         "elided_range": elided_page_range(page_obj),
         "base_qs": f"view={view}&sort={sort}",
+        "slots": skin_slots(base),
     }
 
 

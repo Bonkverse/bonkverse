@@ -1,6 +1,6 @@
 {% extends 'players/_layout.html' %}
 
-{% load static %}
+{% load static humanize %}
 {% block tab_title %} · Skins{% endblock %}
 
 {% block tab_head %}
@@ -8,6 +8,42 @@
 {% endblock %}
 
 {% block tab %}
+{# The bonk.io account's 5 avatar slots (owner, 2026-12-13): only the owner sees them unless they make them public. #}
+{% if slots %}
+  <section class="pv-slots" aria-labelledby="slots-title">
+    <div class="pv-slots__head">
+      <h2 class="pv-section__title" id="slots-title">Skin slots</h2>
+      {% if is_owner %}
+        <span class="pv-muted pv-small">
+          {% if slots.public %}Public · <a href="{% url 'players:profile_settings' %}">Change</a>{% else %}<i data-lucide="lock" aria-hidden="true"></i> Only you see this · <a href="{% url 'players:profile_settings' %}">Make public</a>{% endif %}
+        </span>
+      {% endif %}
+    </div>
+    {% if slots.slots %}
+      <ol class="pv-slots__grid">
+        {% for s in slots.slots %}
+          <li class="pv-slot{% if s.active %} pv-slot--active{% endif %}">
+            {% if s.image_url %}
+              <img class="pv-slot__img" src="{{ s.image_url }}" width="88" height="88" loading="lazy" alt="The skin in slot {{ s.number }}">
+            {% else %}
+              <span class="pv-slot__img pv-slot__img--none" aria-hidden="true">?</span>
+            {% endif %}
+            <span class="pv-slot__name">Slot {{ s.number }}</span>
+            {% if s.active %}<span class="pv-slot__badge" title="The skin worn in game">Active</span>{% elif s.default %}<span class="pv-muted pv-small">Default</span>{% endif %}
+            {% if s.beta_url %}<a class="pv-slot__edit pv-small" href="{{ s.beta_url }}" target="_blank" rel="noopener" title="Open it in the skin editor (beta)">Edit<span class="pv-slot__long"> in beta</span></a>{% endif %}
+          </li>
+        {% endfor %}
+      </ol>
+      {% if is_owner and slots.seen_at %}
+        <p class="pv-muted pv-small">Updated {{ slots.seen_at|naturaltime }}. Signing in with bonk.io or wearing a skin updates them.</p>
+      {% endif %}
+    {% else %}
+      <p class="pv-muted">Your slots show here after you next sign in with bonk.io, or the next time you wear a skin from Bonkverse.</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+{% if views %}
 <section class="pv-tiles pv-tiles--row" aria-label="Creator stats">
   {% if shown.skins %}
     <div class="pv-tile"><span class="pv-tile__val">{{ creator.skins }}</span><span class="pv-tile__lbl">Skins created</span></div>
@@ -50,6 +86,8 @@
     <p class="bv-empty__title">{% if view == 'created' %}No skins yet.{% else %}No favorites yet.{% endif %}</p>
     {% if is_owner and view == 'created' %}<a class="bv-btn bv-btn--primary" href="{% url 'skins:upload_skin' %}">Upload a skin</a>{% endif %}
   </div>
+{% endif %}
+
 {% endif %}
 
 {% include 'partials/_bonk_login_modal.html' %}

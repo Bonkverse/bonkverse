@@ -626,8 +626,10 @@ def test_settings_need_login(client):
 
 @pytest.mark.django_db
 def test_settings_default_to_public(logged_in_client):
+    """Every section but the skin slots (private by default, 2026-12-13)."""
     html = logged_in_client.get(reverse("players:profile_settings")).content.decode()
-    assert html.count("checked") == len(ProfileVisibility.SECTIONS)
+    public = len(ProfileVisibility.SECTIONS) - len(ProfileVisibility.PRIVATE_BY_DEFAULT)
+    assert html.count("checked") == public
 
 
 @pytest.mark.django_db
