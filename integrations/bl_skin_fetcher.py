@@ -85,6 +85,49 @@ def fetch(url: str, link: str, *, timeout=DEFAULT_TIMEOUT) -> FetchResult:
     )
 
 
+@dataclass(frozen=True)
+class SkinInfo:
+    """What a BonkLeagues link holds, without images (`media` off)."""
+
+    skin_code: str
+    name: str | None = None
+    author: str | None = None
+
+
+@dataclass(frozen=True)
+class InfoResult:
+    info: SkinInfo | None = None
+    error: str | None = None
+
+
+def fetch_info(url: str, link: str, *, timeout=DEFAULT_TIMEOUT) -> InfoResult:
+    """A BonkLeagues skin's code, name and author, without asking the service
+    to render it (the skin editor's Open box only needs these; rendering
+    costs a call to the editor's render-bundle). Never raises."""
+    try:
+        response = requests.get(url, params={"link": link}, timeout=timeout)
+    except requests.RequestException as exc:
+        logger.warning("skin fetcher unreachable: %s", type(exc).__name__)
+        return InfoResult(error="fetcher_unreachable")
+    if response.status_code != 200:
+        logger.warning("skin fetcher returned %s for %s", response.status_code, link)
+        return InfoResult(error=f"fetcher_status_{response.status_code}")
+    try:
+        data = response.json()
+    except ValueError:
+        return InfoResult(error="fetcher_bad_json")
+    skin_code = data.get("skinCode") if isinstance(data, dict) else None
+    if not skin_code or not isinstance(skin_code, str):
+        return InfoResult(error="fetcher_missing_fields")
+    return InfoResult(
+        info=SkinInfo(
+            skin_code=skin_code,
+            name=_text_or_none(data.get("name")),
+            author=_username_or_none(data.get("author")),
+        )
+    )
+
+
 def _text_or_none(value) -> str | None:
     """A trimmed string, or None for anything blank or not a string."""
     if not isinstance(value, str):
@@ -97,6 +140,13 @@ def _username_or_none(value) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     return value
+
+
+def fetch_skin_info(link: str) -> InfoResult:
+    """`fetch_info` against the configured service (settings.BLSKIN_FETCHER_URL)."""
+    from django.conf import settings
+
+    return fetch_info(settings.BLSKIN_FETCHER_URL, link)
 
 
 def fetch_skin(link: str) -> FetchResult:

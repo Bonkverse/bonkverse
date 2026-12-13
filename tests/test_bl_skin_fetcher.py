@@ -4,7 +4,7 @@ import base64
 
 import pytest
 
-from integrations.bl_skin_fetcher import fetch
+from integrations.bl_skin_fetcher import fetch, fetch_info
 
 FETCHER_URL = "https://fetcher.test/api/getSkin"
 LINK = "https://bonkleagues.io/s/3BMOQWd"
@@ -87,3 +87,31 @@ def test_bad_status_is_an_error(mocked_http):
     mocked_http.get(FETCHER_URL, json={"error": "Failed to extract skin"}, status=500)
 
     assert fetch(FETCHER_URL, LINK).error == "fetcher_status_500"
+
+
+def test_info_asks_without_media_and_needs_only_the_code(mocked_http):
+    mocked_http.get(
+        FETCHER_URL,
+        json={"name": " Reality.exe ", "author": " Some poop", "skinCode": "CgcDYQACCSEB"},
+    )
+    result = fetch_info(FETCHER_URL, LINK)
+    assert result.error is None
+    assert (result.info.skin_code, result.info.name, result.info.author) == (
+        "CgcDYQACCSEB",
+        "Reality.exe",
+        " Some poop",
+    )
+    assert "media" not in mocked_http.calls[0].request.url
+
+
+@pytest.mark.parametrize(
+    "reply,error",
+    [
+        ({"status": 500, "json": {"error": "x"}}, "fetcher_status_500"),
+        ({"json": {"name": "no code"}}, "fetcher_missing_fields"),
+        ({"body": "<html>"}, "fetcher_bad_json"),
+    ],
+)
+def test_info_failures_are_results_not_exceptions(mocked_http, reply, error):
+    mocked_http.get(FETCHER_URL, **reply)
+    assert fetch_info(FETCHER_URL, LINK).error == error
