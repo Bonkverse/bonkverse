@@ -148,6 +148,10 @@
     "name": "skins:api_draft_version"
   },
   {
+    "route": "api/editor-settings/",
+    "name": "skins:api_editor_settings"
+  },
+  {
     "route": "api/ext/v1/alt/",
     "name": "extension_api:alt"
   },

@@ -10,6 +10,7 @@ from skins.views import (
     bot_skins,
     browse,
     drafts,
+    editor_settings,
     matchmaking,
     media,
     moderation,
@@ -73,6 +74,12 @@ urlpatterns = [
         "api/drafts/<int:draft_id>/versions/<int:number>/",
         drafts.draft_version,
         name="api_draft_version",
+    ),
+    # The skin editor's settings that follow your account (RFC-0005 phase 3)
+    path(
+        "api/editor-settings/",
+        editor_settings.editor_settings_api,
+        name="api_editor_settings",
     ),
     # Matchmaking ("coming soon" page and the BonkBot pass-through)
     path("matchmaking/", matchmaking.matchmaking_page, name="matchmaking"),

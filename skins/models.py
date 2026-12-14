@@ -325,6 +325,21 @@ class SkinDraftVersion(models.Model):
         return f"draft {self.draft_id} v{self.number} ({self.reason})"
 
 
+class EditorSettings(models.Model):
+    """One account's skin editor settings that follow it between browsers
+    (RFC-0005 phase 3): for now its recent colours, newest first.
+    Rules: skins/editor_settings.py."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="editor_settings"
+    )
+    recent_colours = models.JSONField(default=list, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"editor settings of {self.user_id}"
+
+
 # Old migrations (0016) import the validator by this path; keep it.
 validate_username = validate_bonk_username
 
