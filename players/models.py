@@ -9,6 +9,7 @@ make Django rename the real table or index.
 
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Upper
 from django.utils import timezone
 
 
@@ -135,6 +136,15 @@ class BonkPlayer(models.Model):
         indexes = [
             models.Index(fields=["bonk_id"], name="skins_bonkp_bonk_id_65d61a_idx"),
             models.Index(fields=["username"], name="skins_bonkp_usernam_420f86_idx"),
+            # Name lookups. A plain index on `username` can't serve either of
+            # the two ways the code compares names, so without these every
+            # profile tab and skin avatar read the whole table:
+            # - `username__iexact` compares UPPER(username) (bonk_players_named,
+            #   worn_skins, site_account, sign-in);
+            # - core.db.folded() compares lower(username COLLATE "C")
+            #   (public_api, directory). That one is plain SQL in migration
+            #   0012: Django can't declare it here.
+            models.Index(Upper("username"), name="bonkplayer_username_upper_idx"),
         ]
 
     def __str__(self):

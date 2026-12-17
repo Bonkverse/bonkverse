@@ -32,6 +32,7 @@ development are in the [README](../README.md); code conventions in
 - [2026-11-09 Wrong passwords lock everyone out of bonk.io login](incidents/2026-11-09-login-lockouts.md)
 - [2026-11-10 New scheduled jobs didn't run for three hours after the worker started](incidents/2026-11-10-scheduled-jobs-never-ran.md)
 - [2026-11-10 The whole-gallery re-render dropped layers it couldn't draw](incidents/2026-11-10-rerender-dropped-layers.md)
+- [2026-12-17 Crawlers on player pages and full-table name lookups](incidents/2026-12-17-player-page-crawlers.md)
 
 ## Decisions (ADRs)
 

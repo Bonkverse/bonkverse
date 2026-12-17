@@ -13,6 +13,7 @@ Names are in the `site_pages` namespace (`app_name` in `site_pages/urls.py`): `{
 | `/` | `home` | `views/pages.py: home`, data from `selectors.py: home`: what Bonkverse is, three doors (Skins, Replays, Players), latest replays and the collector countdown from the replay site (cached a minute), new and most favorited skins |
 | `/privacy/` | `privacy` | `views/pages.py: privacy` |
 | `/terms/` | `terms` | `views/pages.py: terms` |
+| `/robots.txt` | `robots_txt` | `views/pages.py: robots_txt`: asks crawlers to skip player subpages, search, login and the APIs; link-preview bots may fetch anything. Changing it: edit `ROBOTS_TXT` |
 | `/staff/` | `staff` | `views/pages.py: staff_page`: the team, from `STAFF_MEMBERS` |
 | `/tools/map-decode/` | `map_decode_page` | `views/tools.py: map_decode_page` |
 | `/api/tools/map-decode/` | `api_map_decode` | `views/tools.py: api_map_decode` (POST `encoded`; 400 / 502 / 503 as in [integrations.md](../architecture/integrations.md)) |

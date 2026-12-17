@@ -5,6 +5,7 @@ Owns: what these pages show. Does not own: the home page's data
 """
 
 from django.conf import settings
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
 
 from core.ratelimits import limit
@@ -68,3 +69,61 @@ def ui_gallery(request):
     (scripts/sync_ui.py). Its unhashed static path, because the gallery
     loads its own files by relative URL."""
     return redirect(f"{settings.STATIC_URL}ui/index.html")
+
+
+# /robots.txt. It only asks crawlers to stay away; it blocks nothing, and
+# nothing that isn't a crawler reads it: BonxBot, the extension, the replay
+# site, the renderer and other API clients call the site as before.
+#
+# Player subpages were most of all traffic in Nov-Dec 2026 (~700k requests a
+# day, mostly crawlers; docs/incidents/2026-12-17-player-page-crawlers.md).
+# The profile itself stays crawlable so people can still find players.
+# Link previews (Discord, Slack, ...) get their own group that allows
+# everything, so a shared link of any page still unfurls.
+ROBOTS_TXT = """\
+User-agent: Discordbot
+User-agent: Twitterbot
+User-agent: facebookexternalhit
+User-agent: Slackbot
+User-agent: Slackbot-LinkExpanding
+User-agent: TelegramBot
+User-agent: WhatsApp
+User-agent: SentryUptimeBot
+Allow: /
+
+User-agent: *
+Crawl-delay: 5
+Disallow: /player/*/activity
+Disallow: /player/*/level
+Disallow: /player/*/maps
+Disallow: /player/*/people
+Disallow: /player/*/friends
+Disallow: /player/*/skins
+Disallow: /player/*/slot/
+Disallow: /player/*/skin.png
+Disallow: /player/*/skin-thumb.png
+Disallow: /players_search/
+Disallow: /search/
+Disallow: /tools/xp/*.json
+Disallow: /login
+Disallow: /logout/
+Disallow: /accounts/
+Disallow: /extension/
+Disallow: /settings/
+Disallow: /my-profile/
+Disallow: /moderation/
+Disallow: /staff/bonk-token-check/
+Disallow: /skin/
+Disallow: /skins/share/
+Disallow: /api/
+Disallow: /admin/
+"""
+
+ROBOTS_CACHE_CONTROL = "public, max-age=86400"
+
+
+@limit("browse")
+def robots_txt(request):
+    response = HttpResponse(ROBOTS_TXT, content_type="text/plain; charset=utf-8")
+    response["Cache-Control"] = ROBOTS_CACHE_CONTROL
+    return response

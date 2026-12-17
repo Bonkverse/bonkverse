@@ -12,6 +12,7 @@ urlpatterns = [
     path("staff/", pages.staff_page, name="staff"),
     path("privacy/", pages.privacy, name="privacy"),
     path("terms/", pages.terms, name="terms"),
+    path("robots.txt", pages.robots_txt, name="robots_txt"),
     path("tools/map-decode/", tools.map_decode_page, name="map_decode_page"),
     path("ui/", pages.ui_gallery, name="ui_gallery"),
     path("api/tools/map-decode/", tools.api_map_decode, name="api_map_decode"),

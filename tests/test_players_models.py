@@ -38,6 +38,8 @@ def test_indexes_keep_their_database_names():
     assert {index.name for index in BonkPlayer._meta.indexes} == {
         "skins_bonkp_bonk_id_65d61a_idx",
         "skins_bonkp_usernam_420f86_idx",
+        # Added in 0012 for name lookups (not moved, so named here, not derived).
+        "bonkplayer_username_upper_idx",
     }
     assert {index.name for index in Friendship._meta.indexes} == {
         "skins_frien_player__25ca38_idx",
