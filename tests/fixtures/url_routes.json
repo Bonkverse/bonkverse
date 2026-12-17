@@ -420,6 +420,10 @@
     "name": "site_pages:privacy"
   },
   {
+    "route": "robots.txt",
+    "name": "site_pages:robots_txt"
+  },
+  {
     "route": "search/",
     "name": "skins:search_skins"
   },
