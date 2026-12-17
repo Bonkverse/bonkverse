@@ -15,6 +15,7 @@ from datetime import timezone as dt_timezone
 from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
+from django.db.models.functions import Upper
 from django.utils import timezone
 
 from core import token_crypto
@@ -185,6 +186,13 @@ class BonkUser(AbstractBaseUser, PermissionsMixin):
         # means no data moves. Its groups and permissions tables are named
         # from it (skins_bonkuser_groups, skins_bonkuser_user_permissions).
         db_table = "skins_bonkuser"
+        # Name lookups: `username__iexact` compares UPPER(username) and
+        # core.db.folded() compares lower(username COLLATE "C"); the unique
+        # index on `username` serves neither (see players.BonkPlayer). The
+        # folded() index is plain SQL in migration 0020.
+        indexes = [
+            models.Index(Upper("username"), name="bonkuser_username_upper_idx"),
+        ]
 
     def __str__(self):
         return self.username
