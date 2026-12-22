@@ -7,7 +7,16 @@ DOCTYPE/entities, stylesheet PIs). CSS url() is allowed only for local
 fragments (#id) — any external url() is an outbound request to an
 attacker-controlled server (tracking/exfil). <use> may only reference
 local fragments, never an external document. Plain shapes and <image>
-references (https or raster data: URIs) are allowed.
+references (https or raster data: URIs) are allowed. <a> may only link to a
+local fragment.
+
+References (<use href>, url(#id)) repeat what they point at, so a small file
+can ask the renderer for a huge number of shapes. The number of elements they
+add is capped, reference loops are refused, and so are what would repeat
+without showing up in that count: <marker> (on every point of a path),
+<pattern> (on every shape that inherits the fill), inherited masks and clips,
+and <style> rules that apply anything but a gradient (CSS can put one
+reference on every element).
 
 The document must be an SVG: its root is <svg> in the SVG namespace, and no
 element may be in the XHTML or MathML namespace. A file served as
@@ -21,6 +30,8 @@ import re
 import xml.etree.ElementTree as ET
 
 MAX_SVG_BYTES = 2_000_000
+# Elements that references may add to what is written in the file.
+MAX_REFERENCED_ELEMENTS = 10_000
 
 # Shown to people whose skin is over MAX_SVG_BYTES.
 TOO_LARGE_MESSAGE = (
@@ -46,6 +57,8 @@ BLOCKED_ELEMENTS = {
     "base",
     "meta",
     "link",
+    "marker",
+    "pattern",
 }
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -82,10 +95,18 @@ CSS_BLOCKED_TOKENS = (
 # CSS escapes: "\\75 rl(" is "url(", "\\@import" is "@import".
 CSS_ESCAPE_RE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?|\\(.)", re.DOTALL)
 
-# Every url(...) target in CSS must be a local fragment; anything else is a
-# request to an external server. Checked on the obfuscation-stripped string,
-# so 'u r l ( "https://..." )' is caught too.
-CSS_URL_RE = re.compile(r"url\(([^)]*)\)")
+# Every url( in CSS must be a complete url(#id), quoted or not; anything else
+# can be a request to an external server (browsers also close an unfinished
+# url( at the end of the CSS). Checked on the obfuscation-stripped string, so
+# 'u r l ( "https://..." )' is caught too.
+CSS_LOCAL_URL_RE = re.compile(r"""url\((["']?)#([^)"']*)\1\)""")
+# A mask or clip taken from the parent repeats on every child that asks.
+INHERITED_EFFECT_RE = re.compile(r"(mask|clip-path|filter):inherit")
+CSS_COMMENT_RE = re.compile(r"/\*.*?(\*/|\Z)", re.DOTALL)
+
+# What <use> may point at: a plain id, so it can be followed here exactly as
+# the renderer follows it.
+USE_TARGET_RE = re.compile(r"#[A-Za-z0-9_.:-]+")
 
 
 class UnsafeSVGError(ValueError):
@@ -140,14 +161,81 @@ def _namespace(name):
 
 
 def _css_is_safe(css):
-    norm = _strip_obfuscation(_decode_css_escapes(css or ""))
-    if any(tok in norm for tok in CSS_BLOCKED_TOKENS):
-        return False
-    for m in CSS_URL_RE.finditer(norm):
-        target = m.group(1).strip("\"'")
-        if not target.startswith("#"):
+    decoded = _decode_css_escapes(css or "")
+    # With and without comments: neither reading may hide anything.
+    for text in (decoded, CSS_COMMENT_RE.sub("", decoded)):
+        norm = _strip_obfuscation(text)
+        if any(tok in norm for tok in CSS_BLOCKED_TOKENS):
+            return False
+        if norm.count("url(") != len(CSS_LOCAL_URL_RE.findall(norm)):
             return False
     return True
+
+
+def _url_targets(value):
+    """The ids named by url(#id) in an attribute or a <style> element."""
+    norm = re.sub(r"[\x00-\x20]", "", _decode_css_escapes(value))
+    return [m[1] for m in re.findall(r"""url\((["']?)#([^)"']*)\1\)""", norm, re.IGNORECASE)]
+
+
+def _target(ids, target):
+    """The element with this id, as a list; [] if there is none."""
+    found = ids.get(target, [])
+    if len(found) > 1:
+        raise UnsafeSVGError("an id that is referenced appears more than once")
+    return found
+
+
+def _references(el, ids):
+    """The elements `el` pulls in through href="#id" or url(#id)."""
+    found = []
+    for attr, value in el.attrib.items():
+        name = _localname(attr)
+        if name == "href":
+            # A link isn't drawn.
+            if _localname(el.tag) != "a" and value.strip().startswith("#"):
+                found += _target(ids, value.strip()[1:])
+        else:
+            for target in _url_targets(value):
+                found += _target(ids, target)
+    return found
+
+
+def _check_expansion(root):
+    """Refuse reference loops and files whose references repeat too much.
+
+    Iterative: a file may nest deeper than Python can recurse.
+    """
+    elements = list(root.iter())
+    ids = {}
+    for el in elements:
+        if el.get("id"):
+            ids.setdefault(el.get("id"), []).append(el)
+
+    limit = len(elements) + MAX_REFERENCED_ELEMENTS
+    size = {}  # element -> how many elements drawing it takes
+    open_ = set()  # on the current path: meeting one again is a loop
+    stack = [root]
+    while stack:
+        el = stack[-1]
+        if el in size:
+            stack.pop()
+            continue
+        parts = [*el, *_references(el, ids)]
+        if el not in open_:
+            open_.add(el)
+            for part in parts:
+                if part in open_:
+                    raise UnsafeSVGError("SVG references form a loop")
+                if part not in size:
+                    stack.append(part)
+            continue
+        stack.pop()
+        open_.discard(el)
+        size[el] = min(1 + sum(size[part] for part in parts), limit + 1)
+
+    if size[root] > limit:
+        raise UnsafeSVGError("SVG repeats too many shapes through references")
 
 
 def validate_svg_upload(content):
@@ -196,12 +284,18 @@ def validate_svg_upload(content):
             if name in URI_ATTRS:
                 # <use> pulls in another document; only same-document
                 # fragments are safe, anything else can carry script.
-                if tag == "use" and not _strip_obfuscation(value).startswith("#"):
+                if tag == "use" and not USE_TARGET_RE.fullmatch(value.strip()):
                     raise UnsafeSVGError(f"external <use> reference in '{name}' on <use>")
+                # A skin is a picture: it doesn't link to other sites.
+                if tag == "a" and not _strip_obfuscation(value).startswith("#"):
+                    raise UnsafeSVGError(f"external link in '{name}' on <a>")
                 if not _uri_is_safe(value, allow_raster_data):
                     raise UnsafeSVGError(f"unsafe URI in '{name}' on <{tag}>")
             if name == "style" and not _css_is_safe(value):
                 raise UnsafeSVGError(f"unsafe CSS in style attribute on <{tag}>")
+            effect = f"{name}:{value}" if name != "style" else value
+            if INHERITED_EFFECT_RE.search(_strip_obfuscation(_decode_css_escapes(effect))):
+                raise UnsafeSVGError(f"inherited mask or clip on <{tag}>")
             # Presentation attributes take url() too: fill="url(https://...)".
             if name != "style" and "url(" in _strip_obfuscation(_decode_css_escapes(value)):
                 if not _css_is_safe(value):
@@ -211,5 +305,17 @@ def validate_svg_upload(content):
         # the CSS after <x/> is <x/>'s tail, and browsers apply it.
         if tag == "style" and not _css_is_safe("".join(el.itertext())):
             raise UnsafeSVGError("unsafe CSS in <style> element")
+
+    gradients = {
+        el.get("id")
+        for el in root.iter()
+        if _localname(el.tag) in ("lineargradient", "radialgradient")
+    }
+    for el in root.iter():
+        if _localname(el.tag) == "style":
+            css = CSS_COMMENT_RE.sub("", "".join(el.itertext()))
+            if any(target not in gradients for target in _url_targets(css)):
+                raise UnsafeSVGError("<style> may only use url() for gradients")
+    _check_expansion(root)
 
     return content

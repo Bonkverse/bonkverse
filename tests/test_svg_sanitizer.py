@@ -130,3 +130,78 @@ def test_too_large_is_its_own_error():
     content = svg("<!--" + "x" * MAX_SVG_BYTES + "-->")
     with pytest.raises(SVGTooLargeError):
         validate_svg_upload(content)
+
+
+def nested_uses(levels, copies=10):
+    """Groups that each repeat the one before: copies**levels shapes when drawn."""
+    defs = '<rect id="n0" width="1" height="1"/>'
+    for i in range(1, levels + 1):
+        defs += f'<g id="n{i}">' + f'<use href="#n{i - 1}"/>' * copies + "</g>"
+    return svg(f'<defs>{defs}</defs><use href="#n{levels}"/>')
+
+
+class TestReferenceExpansion:
+    """A small file can ask the renderer to draw a huge number of shapes."""
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            nested_uses(5),
+            svg('<g id="a"><use href="#a"/></g>'),
+            svg('<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g>'),
+            svg('<use href="#a b"/>'),
+            svg('<marker id="m"/>'),
+            svg('<pattern id="p"/>'),
+            svg('<g mask="url(#m)"><rect mask="inherit"/></g>'),
+            svg('<g><rect style="clip-path: inherit"/></g>'),
+            svg('<rect id="a"/><rect id="a"/><use href="#a"/>'),
+            svg('<mask id="m"/><style>rect{mask:url(#m)}</style>'),
+        ],
+    )
+    def test_rejects(self, content):
+        with pytest.raises(UnsafeSVGError):
+            validate_svg_upload(content)
+
+    def test_counts_url_references(self):
+        inner = nested_uses(3).split("<defs>")[1].split("</defs>")[0]
+        rects = '<rect mask="url(#k)"/>' * 20
+        with pytest.raises(UnsafeSVGError, match="repeats"):
+            validate_svg_upload(svg(f'{inner}<mask id="k"><use href="#n3"/></mask>{rects}'))
+
+    def test_accepts_modest_reuse(self):
+        assert validate_svg_upload(nested_uses(2))
+
+    def test_accepts_many_elements_without_references(self):
+        assert validate_svg_upload(svg("<rect/>" * 20_000))
+
+    def test_accepts_deep_nesting(self):
+        assert validate_svg_upload(svg("<g>" * 5_000 + "</g>" * 5_000))
+
+
+class TestLinks:
+    @pytest.mark.parametrize("attr", ["href", "xlink:href"])
+    def test_rejects_external_links(self, attr):
+        content = svg(
+            f'<a {attr}="https://evil.example/"><rect/></a>',
+            ' xmlns:xlink="http://www.w3.org/1999/xlink"',
+        )
+        with pytest.raises(UnsafeSVGError, match="link"):
+            validate_svg_upload(content)
+
+    def test_accepts_local_links(self):
+        assert validate_svg_upload(svg('<a href="#x"><rect/></a>'))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        svg("<style>a{fill:url(https://evil.example/t</style>"),
+        svg('<rect fill="url(https://evil.example/t"/>'),
+        svg('<rect style="fill:url(#a"/>'),
+        svg('<style>@im/**/port "https://evil.example/x.css";</style>'),
+        svg("<style>a{fill:u/**/rl(https://evil.example/t)}</style>"),
+    ],
+)
+def test_rejects_malformed_or_commented_css(content):
+    with pytest.raises(UnsafeSVGError):
+        validate_svg_upload(content)
